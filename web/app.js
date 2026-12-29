@@ -1,13 +1,63 @@
 const $=id=>document.getElementById(id);
-let docs=[],selected=new Set(),busy=false;
+let docs=[],selected=new Set(),busy=false,uploading=false,live=false;
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n}
 const questions=["How much annual leave do employees receive?","What is the P1 support response target?","What is the data retention policy?","What is Nexora's office parking fee?"];
 for(const q of questions){const b=el("button","sample",q);b.onclick=()=>{$("question").value=q;$("question").focus()};$("samples").append(b)}
-async function load(){try{const health=await(await fetch("/api/health")).json();$("mode").textContent=health.vector_store+" · "+health.embedding_model+" · "+health.answer_mode;if(health.uploads_enabled===false){$("file").disabled=true;$("upload-btn").disabled=true;$("upload-status").textContent="Public demo: document uploads are disabled. Explore the sample knowledge base.";}await loadDocs()}catch{$("mode").textContent="Offline"}}
-async function loadDocs(){const r=await fetch("/api/documents");if(!r.ok)throw Error("Cannot load documents.");const previous=new Set(docs.map(d=>d.id));docs=await r.json();for(const d of docs)if(!previous.has(d.id))selected.add(d.id);renderDocs()}
-function renderDocs(){$("documents").replaceChildren();$("doc-count").textContent=docs.length;for(const d of docs){const label=el("label","doc"), input=document.createElement("input");input.type="checkbox";input.checked=selected.has(d.id);input.onchange=()=>{if(input.checked)selected.add(d.id);else selected.delete(d.id)};const title=el("div");title.append(el("b","",d.title),el("small","",d.chunks+" chunks"));label.append(input,title);$("documents").append(label)}}
+async function load(){try{const health=await(await fetch("/api/health")).json();live=health.live_llm;$("mode").textContent=live?"Live AI · "+health.model+" · "+health.embedding_model:"Offline preview · model key needed";await loadDocs()}catch{$("mode").textContent="Offline"}}
+async function loadDocs(){
+ const r=await fetch("/api/documents");if(!r.ok)throw Error("Cannot load documents.");
+ const previous=new Set(docs.map(d=>d.id));docs=await r.json();const current=new Set(docs.map(d=>d.id));
+ selected=new Set([...selected].filter(id=>current.has(id)));for(const d of docs)if(!previous.has(d.id))selected.add(d.id);renderDocs()
+}
+function renderDocs(){
+ $("documents").replaceChildren();$("doc-count").textContent=docs.length;
+ for(const d of docs){const label=el("label","doc"),input=document.createElement("input");input.type="checkbox";input.checked=selected.has(d.id);input.onchange=()=>{if(input.checked)selected.add(d.id);else selected.delete(d.id)};
+ const title=el("div");title.append(el("b","",d.title),el("small","",d.chunks+" chunks"+(d.private?" · private":" · sample")));label.append(input,title);$("documents").append(label)}
+}
 function base64(file){return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result.split(",")[1]);r.onerror=reject;r.readAsDataURL(file)})}
-$("upload-btn").onclick=async()=>{const f=$("file").files[0];if(!f){$("upload-status").textContent="Choose a file first.";return}if(f.size>5*1024*1024){$("upload-status").textContent="File exceeds 5 MB.";return}$("upload-btn").disabled=true;$("upload-status").textContent="Indexing…";try{const r=await fetch("/api/documents",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({filename:f.name,content_base64:await base64(f)})});const d=await r.json();if(!r.ok)throw Error(typeof d.detail==="string"?d.detail:"Upload failed.");await loadDocs();selected.add(d.id);renderDocs();$("upload-status").textContent="Indexed "+d.chunks+" chunks.";$("file").value=""}catch(e){$("upload-status").textContent=e.message}finally{$("upload-btn").disabled=false}};
-$("ask-form").onsubmit=async e=>{e.preventDefault();if(busy)return;const q=$("question").value.trim();if(!q)return;$("error").hidden=true;if(selected.size===0){$("error").hidden=false;$("error").textContent="Select at least one document.";return}busy=true;$("ask-btn").disabled=true;$("ask-btn").textContent="Retrieving…";try{const r=await fetch("/api/ask",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({question:q,doc_ids:[...selected],top_k:Number($("top-k").value)})});const d=await r.json();if(!r.ok)throw Error(typeof d.detail==="string"?d.detail:"Search failed.");render(d);$("question").value=""}catch(e){$("error").textContent=e.message;$("error").hidden=false}finally{busy=false;$("ask-btn").disabled=false;$("ask-btn").textContent="Search & answer →"}};
-function render(d){const empty=$("conversation").querySelector(".empty");if(empty)empty.remove();const turn=el("article","turn");turn.append(el("div","question",d.question),el("div","answer",d.answer));const foot=el("div","turn-footer");foot.append(el("span","answer-status",d.status.replaceAll("_"," ")),el("span",""," · "+d.sources.length+" retrieved passages · "+d.answer_mode+" answer mode"));turn.append(foot);$("conversation").append(turn);while($("conversation").children.length>10)$("conversation").firstElementChild.remove();$("sources").replaceChildren();if(!d.sources.length)$("sources").append(el("div","empty-small","No supporting passages returned."));for(const s of d.sources){const item=el("article","source"),head=el("div","source-head"),title=el("div");title.append(el("b","",s.title),el("small","",s.section+(s.page?" · page "+s.page:"")));head.append(el("span","citation-number",s.citation),title);const score=el("div","score");score.append(el("span","","Cosine similarity"),el("span","",s.score.toFixed(3)));const bar=el("div","bar"),fill=el("i");fill.style.width=Math.max(0,Math.min(100,s.score*100))+"%";bar.append(fill);item.append(head,el("p","",s.text),score,bar);$("sources").append(item)}}
+$("upload-btn").onclick=async()=>{
+ if(uploading||busy)return;
+ const f=$("file").files[0];if(!f){$("upload-status").textContent="Choose a file first.";return}
+ if(f.size>2*1024*1024){$("upload-status").textContent="File exceeds 2 MB.";return}
+ if(!$("consent").checked){$("upload-status").textContent="Please acknowledge the sample-data and processing notice.";return}
+ uploading=true;$("upload-btn").disabled=true;$("clear-btn").disabled=true;$("upload-status").textContent="Parsing and indexing…";
+ try{const r=await fetch("/api/documents",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({filename:f.name,content_base64:await base64(f),consent:true})});
+ const d=await r.json();if(!r.ok)throw Error(typeof d.detail==="string"?d.detail:"Upload failed.");
+ await loadDocs();selected.add(d.id);renderDocs();$("upload-status").textContent="Indexed "+d.chunks+" private chunks. Ask a question about your file.";$("file").value=""
+ }catch(e){$("upload-status").textContent=e.message}finally{uploading=false;$("upload-btn").disabled=false;$("clear-btn").disabled=false}
+};
+$("clear-btn").onclick=async()=>{
+ if(uploading||busy)return;
+ try{const r=await fetch("/api/documents/session",{method:"DELETE"});if(!r.ok)throw Error("Could not clear uploads.");await loadDocs();
+ $("conversation").replaceChildren(el("div","empty-small","Private uploads and displayed conversation cleared."));$("sources").replaceChildren(el("div","empty-small","Ask a question to retrieve passages."));$("upload-status").textContent="Your private documents have been cleared."
+ }catch(e){$("upload-status").textContent=e.message}
+};
+$("ask-form").onsubmit=async e=>{
+ e.preventDefault();if(busy||uploading)return;const q=$("question").value.trim();if(!q)return;$("error").hidden=true;
+ if(selected.size===0){$("error").hidden=false;$("error").textContent="Select at least one document.";return}
+ busy=true;$("ask-btn").disabled=true;$("clear-btn").disabled=true;$("upload-btn").disabled=true;$("ask-btn").textContent="Retrieving & answering…";
+ try{const r=await fetch("/api/ask",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({question:q,doc_ids:[...selected],top_k:Number($("top-k").value)})});const d=await r.json();
+ if(!r.ok)throw Error(typeof d.detail==="string"?d.detail:"Search failed.");render(d);$("question").value=""
+ }catch(e){$("error").textContent=e.message;$("error").hidden=false;if(e.message.includes("expired"))await loadDocs().catch(()=>{})}
+ finally{busy=false;$("ask-btn").disabled=false;$("clear-btn").disabled=false;$("upload-btn").disabled=false;$("ask-btn").textContent="Search & answer →"}
+};
+function render(d){
+ const empty=$("conversation").querySelector(".empty");if(empty)empty.remove();
+ const turn=el("article","turn"),answer=el("div","answer");
+ // Only render text. Citations are buttons scoped to this response's source list.
+ for(const token of d.answer.split(/(\[\d+\])/g)){
+  const n=token.match(/^\[(\d+)\]$/),source=n&&d.sources.find(s=>s.citation===Number(n[1]));
+  if(source){const b=el("button","citation-link",token);b.type="button";b.onclick=()=>{showSources(d.sources);document.getElementById("source-"+source.citation)?.scrollIntoView({behavior:"smooth",block:"center"})};answer.append(b)}
+  else answer.append(document.createTextNode(token));
+ }
+ turn.append(el("div","question",d.question),answer);const foot=el("div","turn-footer");
+ foot.append(el("span","answer-status",d.status.replaceAll("_"," ")),el("span","", " · "+d.sources.length+" passages · "+(d.answer_mode==="openai"?"Live AI":"Offline preview")+" · "+(d.usage?.calls||0)+" model calls · "+(d.usage?.input_tokens||0)+" input / "+(d.usage?.output_tokens||0)+" output tokens · "+(d.elapsed_ms/1000).toFixed(2)+"s"));
+ turn.append(foot);$("conversation").append(turn);while($("conversation").children.length>10)$("conversation").firstElementChild.remove();showSources(d.sources)
+}
+function showSources(sources){
+ $("sources").replaceChildren();if(!sources.length)$("sources").append(el("div","empty-small","No supporting passages returned."));
+ for(const s of sources){const item=el("article","source"),head=el("div","source-head"),title=el("div");item.id="source-"+s.citation;
+ title.append(el("b","",s.title),el("small","",s.section+(s.page?" · page "+s.page:"")));head.append(el("span","citation-number",s.citation),title);
+ const score=el("div","score");score.append(el("span","","Cosine similarity"),el("span","",s.score.toFixed(3)));const bar=el("div","bar"),fill=el("i");fill.style.width=Math.max(0,Math.min(100,s.score*100))+"%";bar.append(fill);item.append(head,el("p","",s.text),score,bar);$("sources").append(item)}
+}
 load();

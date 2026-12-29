@@ -1,122 +1,48 @@
-# Nexora Knowledge Desk — document RAG assistant
+# Nexora Knowledge Desk
 
-Original portfolio demo by Hrishabh Dubey. Search a fictional consulting firm's policy, agreement, service catalog and engagement documents using a browser UI or REST API.
+A FastAPI document assistant with user-isolated temporary uploads and an optional real OpenAI model pipeline. The public sample knowledge base contains five original fictional business documents.
 
-## Features
+## Live AI mode
 
-- Five synthetic Markdown documents pre-indexed on startup.
-- PDF/text/Markdown upload, page-aware extraction, section-aware chunking with overlap, deduplication by content-derived ID.
-- Two embedding backends: deterministic hashed word/bigram vectors (offline lexical baseline, **not** neural semantic embeddings) or optional OpenAI embeddings.
-- Two stores: in-memory exact cosine search (default) or a real PostgreSQL/pgvector adapter with persisted vectors and SQL cosine-distance queries.
-- Query/document filters, ranked source excerpts, source numbering, similarity scores, and insufficient-evidence handling.
-- Extractive no-key answers from the best passage, or optional LLM generation with citation checking.
+- OpenAI text-embedding-3-small semantic embeddings for seed documents, uploads and queries; seed indexing is lazy and batched. Cosine retrieval is performed in memory on free Render.
+- OpenAI gpt-4o-mini generated answers in a structured response constrained to retrieved sources, with citations validated against actual source IDs. Invalid or absent references fail visibly. A citation match is not proof of factual entailment.
+- Upload PDF, DOCX, Markdown or plain UTF-8 text, see extracted chunks, select documents, ask new questions, inspect clickable source excerpts and per-query token/latency metrics. Uploaded text is scoped by an unguessable HttpOnly session cookie and never added to the shared seed index.
+- By default, no-key mode is explicitly labeled offline preview. It supports the same upload isolation using lexical hashed vectors and extractive answers, not learned semantic embeddings or generative AI.
+- The original PostgreSQL/pgvector storage adapter remains available for the shared seed index in a local configuration. Public Render always uses in-memory storage and does not provision a paid database.
 
-## Setup (Python 3.11/3.12 recommended)
+## Setup
 
-From this project folder:
+Python 3.12:
 
-**Windows PowerShell**
-```powershell
-py -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements-demo.txt
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8002
-```
-
-If activation is blocked, use `.\.venv\Scripts\python.exe -m pip install -r requirements-demo.txt` then `.\.venv\Scripts\python.exe -m uvicorn app.main:app --port 8002`.
-
-**macOS/Linux**
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements-demo.txt
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8002
-```
-
-Open http://localhost:8002 and http://localhost:8002/docs. No API key or database required for offline demo mode.
-
-### Enable PostgreSQL / pgvector
-
-Install Docker Desktop or Docker Engine with Compose. Stop the demo server first, then:
-```bash
+python -m venv .venv
+# activate .venv (Windows: .venv\\Scripts\\Activate.ps1)
 python -m pip install -r requirements.txt
-docker compose up -d
-docker compose ps
-```
-Copy `.env.example` to `.env` and set:
-```
-VECTOR_STORE=pgvector
-DATABASE_URL=postgresql://nexora:demo_password@localhost:5433/nexora
-EMBEDDING_MODE=local
-ANSWER_MODE=local
-```
-Wait for the database container to become healthy, then start uvicorn again. PostgreSQL auto-creates the vector extension and a dimension-specific table. The `demo_password` is a local development example only. The database is bound to localhost. To stop the database: `docker compose down`. The named volume preserves indexed documents; `docker compose down -v` removes that volume and its data.
-
-### Enable semantic embeddings and LLM answers
-
-Install full requirements, copy `.env.example` into `.env`, and set:
-```
-OPENAI_API_KEY=your-own-key
-EMBEDDING_MODE=openai
-ANSWER_MODE=openai
-OPENAI_EMBEDDING_MODEL=text-embedding-3-small
-OPENAI_MODEL=gpt-4o-mini
-```
-Either memory or pgvector store can be used. Use models supported by your account (embedding model must support 1536 output dimensions). Restart after changing settings. The sample documents are indexed into the appropriate embedding namespace; uploads indexed under a different model must be re-uploaded. API usage costs money. Only the offline mode was tested here. Do not send confidential documents to an external provider.
-
-## Demo walkthrough
-
-Ask **What is the P1 support response target?** → the BluePeak agreement excerpt states 4 business hours.
-Ask **How much annual leave do employees receive?** → 18 business days per calendar year.
-Ask **What is Nexora's office parking fee?** → no supporting evidence.
-Try deselecting the employee handbook and asking about annual leave; the search scope changes. Upload an original UTF-8 .txt, .md or text-based .pdf file (5 MB max; PDFs up to 75 pages), then query it. A ready-to-upload fictional PDF is included at `data/upload_samples/equipment_allowance.pdf`; ask “What is the annual equipment reimbursement?” after uploading it.
-
-These are examples using fictional policy values, not real advice or real company records.
-
-## Architecture
-
-```mermaid
-flowchart LR
-  A[PDF / MD / TXT] --> B[Parse & chunk]
-  B --> C[Embed passages]
-  C --> D[(Memory or pgvector)]
-  E[Question + document filter] --> F[Embed question]
-  F --> D
-  D --> G[Rank and threshold passages]
-  G --> H[Extract or generate answer]
-  H --> I[Answer + source references]
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-## API
+Open http://localhost:8000. For live model mode, copy .env.example to .env and set OPENAI_API_KEY to your own OpenAI API project key. NEXORA_MODE=auto enables live mode if a key is present; set NEXORA_MODE=local to force the offline preview. OPENAI_MODEL and OPENAI_EMBEDDING_MODEL are configurable; use a chat model that supports structured outputs and an embedding model that supports a 1536-dimensional vector. The service does not silently fall back if its configured model provider fails. For local persistence of the seed corpus, set VECTOR_STORE=pgvector and DATABASE_URL and install the full requirements. Private uploads always remain in memory.
 
-```bash
-curl -X POST http://localhost:8002/api/ask -H "Content-Type: application/json" -d '{"question":"What is the P1 support response target?","top_k":4}'
-```
+Render: Free Python web service, build `pip install -r requirements-demo.txt`, start `uvicorn app.main:app --host 0.0.0.0 --port $PORT`, health check /api/health. The existing requirements-demo.txt has all dependencies needed for OpenAI HTTP calls and document parsing. Add OPENAI_API_KEY in Render Environment, not in Git or frontend code. API billing is separate from hosting.
 
-- GET /api/documents: document IDs and indexed chunk counts.
-- POST /api/documents: JSON with filename and content_base64 for the file bytes.
-- POST /api/ask: question, top_k (1–8), optional doc_ids list.
-- GET /api/health: actual embedding model, store and answer mode.
+## Try it
 
-The answer history is displayed in the browser; each question retrieves independently (no conversational query rewriting).
+1. Ask "What is the P1 support response target?" and open the answer citation.
+2. Create a non-confidential TXT file containing a fictional rule and upload it. Select that document only and ask a question about the rule. Try another browser session: the uploaded document must not appear there.
+3. Clear your private uploads. Ask an unanswerable question against the samples to see insufficient evidence behavior.
 
-## Tests and evaluation
+API: GET /api/health, GET /api/documents, POST /api/documents with filename, content_base64, consent (true in live mode); POST /api/ask with question, top_k (1–6), doc_ids; DELETE /api/documents/session clears this browser's private documents.
+
+## Safety and limits
+
+PDF / DOCX / TXT / MD, maximum 2 MiB per upload, 20 PDF pages, 30,000 extracted characters, 32 chunks and 3 documents per session. PDF/DOCX are parsed in a separate process with a timeout/resource bounds; no file paths or executable content accepted. Private session state expires 30 minutes after the most recent upload and may be evicted earlier due to capacity (12 concurrent stored sessions) or an instance restart. No persistence or shared indexing of visitor data. Model input includes retrieved passages and questions; when live mode is enabled, document text is sent to OpenAI for embedding. Only upload fictional, non-sensitive data; no confidential or personal information. Session isolation is not authentication or production-grade security.
+
+Eight requests/minute per observed peer, 25/minute process-wide, two concurrent requests. MAX_PROVIDER_CALLS_24H defaults to 80 attempted calls per process per rolling 24 hours across embedding and chat requests, with 800 maximum completion tokens per chat request. This is best-effort: reset on service restart, no hard monetary cap. Configure project budget alerts and monitor provider costs. Render Free sleeps and restarts; no always-on guarantee.
+
+## Tests
 
 ```bash
 python -m unittest discover -s tests -v
 ```
-Exercises seeded indexing, deduplication, expected source and answer, an unknown question, document filtering, upload validation, blank PDF rejection, embeddings and API. Scores are cosine similarity heuristics and not calibrated confidence. The optional PostgreSQL and OpenAI modes require Docker/service credentials and are not tested by the included offline suite.
 
-## Project structure
-
-- app/rag.py: parsing, chunking, embeddings, memory and pgvector stores, answer pipeline.
-- app/main.py: HTTP API and document seeding.
-- data/: fictional policies, contracts and engagement examples.
-- web/: responsive UI, no frontend build tooling.
-- tests/: automated offline suite.
-- compose.yaml: local pgvector database.
-- PORTFOLIO.md: Upwork case-study copy.
-
-## Limitations / production hardening
-
-Local demonstration only; no authentication or multi-tenant separation. Do not expose publicly without user isolation, upload security, resource limits, document deletion/retention controls and rate limiting. The in-memory store is transient. Exact vector search suits the tiny dataset; add indexes and reranking for scale. The offline embedder is lexical and can miss synonyms or falsely match text; retrieval threshold is illustrative. PDF extraction has no OCR. Citation validation ensures IDs exist, not that every generated claim is entailed by the excerpt. Add a labeled evaluation set with retrieval and answer metrics before real deployment.
+Unit tests exercise ingestion, citations, DOCX/PDF parsing, unknown queries, scope, and session isolation. Mocked-provider tests exercise actual semantic-embedding and generation request contracts without spending API credits. Live API verification requires a real key. No production accuracy or financial performance is claimed.

@@ -4,6 +4,8 @@ import math
 import unittest
 from pathlib import Path
 from app.rag import RagEngine, hashed_embedding, read_upload
+import os
+os.environ["NEXORA_MODE"]="local"
 from app.main import app
 from fastapi.testclient import TestClient
 from pypdf import PdfWriter
