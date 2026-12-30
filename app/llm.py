@@ -9,6 +9,7 @@ import contextlib
 import contextvars
 import json
 import os
+import re
 import threading
 import time
 import urllib.error
@@ -21,6 +22,35 @@ class QuotaExceeded(ProviderError): pass
 _lock = threading.Lock()
 _calls: deque[float] = deque()
 _usage = contextvars.ContextVar("provider_usage", default=None)
+# Visitor credentials are request-scoped only; never assign to os.environ,
+# model messages, graph state, sessions, caches, telemetry or disk.
+_request_key = contextvars.ContextVar("request_api_key", default=None)
+
+@contextlib.contextmanager
+def use_key(key: str | None):
+    token = _request_key.set(key)
+    try:
+        yield
+    finally:
+        _request_key.reset(token)
+
+def effective_key() -> str:
+    scoped=_request_key.get()
+    return scoped if scoped is not None else ""  # fail closed if request context is absent
+
+def contains_credential(text: str) -> bool:
+    """Basic secret-pattern detection; not a comprehensive DLP scanner."""
+    key=_request_key.get()
+    return bool((key and key in text) or re.search(r"\bsk-[A-Za-z0-9_-]{18,}\b",text))
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # A bearer credential may only go to the fixed OpenAI endpoint.
+        return None
+
+def open_provider(req):
+    return urllib.request.build_opener(NoRedirect()).open(req,timeout=22)
+
 
 def mode() -> str:
     value = os.getenv("NEXORA_MODE", "auto").strip().lower()
@@ -58,10 +88,12 @@ def track():
 def request(endpoint: str, payload: dict) -> dict:
     if endpoint not in {"chat/completions", "embeddings"}:
         raise ValueError("Unsupported provider endpoint.")
-    key = os.getenv("OPENAI_API_KEY", "").strip()
+    key = effective_key()
     if not key:
         raise ProviderError("OpenAI API key is not configured.")
     body = json.dumps(payload, ensure_ascii=False).encode()
+    if key.encode() in body:
+        raise ProviderError("Credential detected in model input. Use the dedicated API key field.")
     if len(body) > 110_000:
         raise ProviderError("Input exceeds the provider request limit.")
     now = time.monotonic()
@@ -78,14 +110,20 @@ def request(endpoint: str, payload: dict) -> dict:
     req = urllib.request.Request("https://api.openai.com/v1/" + endpoint, body,
         {"Content-Type": "application/json", "Authorization": "Bearer " + key})
     try:
-        with urllib.request.urlopen(req, timeout=22) as resp:
+        with open_provider(req) as resp:
             result = json.load(resp)
-    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, ValueError) as exc:
-        # Never return provider response bodies or credentials to visitors.
-        raise ProviderError("The model provider did not complete the request. Check API configuration and quota.") from exc
+    except urllib.error.HTTPError as exc:
+        # Do not decode or log the provider's response body, request or credentials.
+        if exc.code in (401,403):raise ProviderError("OpenAI rejected the supplied credential or its permissions.") from None
+        if exc.code==429:raise ProviderError("OpenAI rate limit or quota reached. Check your project limits.") from None
+        raise ProviderError("The model provider did not complete the request.") from None
+    except (urllib.error.URLError, TimeoutError, ValueError):
+        raise ProviderError("The model provider did not complete the request. Check API configuration and quota.") from None
     finally:
         if usage is not None:
             usage["provider_ms"] += round((time.monotonic() - start) * 1000)
+    if endpoint == "chat/completions" and contains_credential(json.dumps(result,ensure_ascii=False)):
+        raise ProviderError("The provider response contained a possible credential and was withheld.")
     if usage is not None:
         u = result.get("usage") or {}
         usage["input_tokens"] += int(u.get("prompt_tokens", 0) or 0)

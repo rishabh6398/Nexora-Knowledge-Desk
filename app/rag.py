@@ -11,7 +11,7 @@ import threading
 import zipfile
 import xml.etree.ElementTree as ET
 from . import llm
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -108,6 +108,8 @@ class MemoryStore:
                 d=docs.setdefault(c.doc_id,{"id":c.doc_id,"title":c.title,"chunks":0})
                 d["chunks"]+=1
             return sorted(docs.values(),key=lambda d:d["title"])
+    def snapshot(self,doc_ids=None):
+        with self.lock:return [c for c in self.data.values() if doc_ids is None or c.doc_id in doc_ids]
     def search(self,vec,limit,doc_ids):
         with self.lock:
             eligible=[c for c in self.data.values() if not doc_ids or c.doc_id in doc_ids]
@@ -216,6 +218,20 @@ class RagEngine:
             vectors=self.embedder.embed([f"{section}\n{chunk}" for _,_,_,_,section,chunk in pending])
             self.store.upsert([Chunk(f"{digest}-{i}",digest,title,section,page,chunk,vec)
                 for (digest,title,i,page,section,chunk),vec in zip(pending,vectors)])
+    def reembed(self,chunks: list[Chunk]):
+        """Re-index selected immutable chunks in this request's embedding space."""
+        batch=[];size=0
+        def flush():
+            nonlocal batch,size
+            if batch:
+                vectors=self.embedder.embed([c.section+"\n"+c.text for c in batch])
+                self.store.upsert([replace(c,vector=v) for c,v in zip(batch,vectors)])
+            batch=[];size=0
+        for c in chunks:
+            n=len((c.section+"\n"+c.text).encode("utf-8"))
+            if batch and (size+n>30_000 or len(batch)>=40):flush()
+            batch.append(c);size+=n
+        flush()
     def ask(self,question: str,k: int=4,doc_ids: list[str]|None=None,view=None) -> dict:
         store=view if view is not None else self.store
         words=set(tokens(question))
@@ -243,7 +259,7 @@ class RagEngine:
                 in_text={int(n) for n in re.findall(r"\[(\d+)\]",answer)}
                 if not ids or not in_text:
                     return {**base,"answer":"The model did not return a supported answer. Review retrieved excerpts.","sources":sources,"status":"insufficient_evidence"}
-                if not isinstance(answer,str) or not all(type(i) is int and i in valid for i in ids) or in_text!=set(ids):
+                if not isinstance(answer,str) or llm.contains_credential(answer) or not all(type(i) is int and i in valid for i in ids) or in_text!=set(ids):
                     raise ValueError("Invalid citations")
                 return {**base,"answer":answer,"sources":sources,"status":"answered"}
             except (ValueError,KeyError,TypeError):

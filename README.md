@@ -4,7 +4,7 @@ A FastAPI document assistant with user-isolated temporary uploads and an optiona
 
 ## Live AI mode
 
-- OpenAI text-embedding-3-small semantic embeddings for seed documents, uploads and queries; seed indexing is lazy and batched. Cosine retrieval is performed in memory on free Render.
+- OpenAI text-embedding-3-small semantic embeddings for selected sample/private document chunks and queries; live indexing is batched and rebuilt in request-local memory. Uploads initially use only local hashed vectors, so they require no key. Cosine retrieval is performed in memory on free Render.
 - OpenAI gpt-4o-mini generated answers in a structured response constrained to retrieved sources, with citations validated against actual source IDs. Invalid or absent references fail visibly. A citation match is not proof of factual entailment.
 - Upload PDF, DOCX, Markdown or plain UTF-8 text, see extracted chunks, select documents, ask new questions, inspect clickable source excerpts and per-query token/latency metrics. Uploaded text is scoped by an unguessable HttpOnly session cookie and never added to the shared seed index.
 - By default, no-key mode is explicitly labeled offline preview. It supports the same upload isolation using lexical hashed vectors and extractive answers, not learned semantic embeddings or generative AI.
@@ -21,9 +21,9 @@ python -m pip install -r requirements.txt
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Open http://localhost:8000. For live model mode, copy .env.example to .env and set OPENAI_API_KEY to your own OpenAI API project key. NEXORA_MODE=auto enables live mode if a key is present; set NEXORA_MODE=local to force the offline preview. OPENAI_MODEL and OPENAI_EMBEDDING_MODEL are configurable; use a chat model that supports structured outputs and an embedding model that supports a 1536-dimensional vector. The service does not silently fall back if its configured model provider fails. For local persistence of the seed corpus, set VECTOR_STORE=pgvector and DATABASE_URL and install the full requirements. Private uploads always remain in memory.
+Open http://localhost:8000. Choose **Live AI · Bring your own key** in the browser, enter your own OpenAI API project key and confirm the disclosure for each question. No key is required for the default offline preview or uploads. For optional self-hosted API-only configuration, set OPENAI_API_KEY and NEXORA_MODE=auto in .env and explicitly request hosted mode. OPENAI_MODEL and OPENAI_EMBEDDING_MODEL are configurable; use a chat model that supports structured outputs and an embedding model that supports a 1536-dimensional vector. The service does not silently fall back if its configured model provider fails. For local persistence of the seed corpus, set VECTOR_STORE=pgvector and DATABASE_URL and install the full requirements. Private uploads always remain in memory.
 
-Render: Free Python web service, build `pip install -r requirements-demo.txt`, start `uvicorn app.main:app --host 0.0.0.0 --port $PORT`, health check /api/health. The existing requirements-demo.txt has all dependencies needed for OpenAI HTTP calls and document parsing. Add OPENAI_API_KEY in Render Environment, not in Git or frontend code. API billing is separate from hosting.
+Render: Free Python web service, build `pip install -r requirements-demo.txt`, start `uvicorn app.main:app --host 0.0.0.0 --port $PORT`, health check /api/health. The existing requirements-demo.txt has all dependencies needed for OpenAI HTTP calls and document parsing. No OPENAI_API_KEY environment variable is needed for public BYOK. API billing is separate from hosting.
 
 ## Try it
 
@@ -31,7 +31,15 @@ Render: Free Python web service, build `pip install -r requirements-demo.txt`, s
 2. Create a non-confidential TXT file containing a fictional rule and upload it. Select that document only and ask a question about the rule. Try another browser session: the uploaded document must not appear there.
 3. Clear your private uploads. Ask an unanswerable question against the samples to see insufficient evidence behavior.
 
-API: GET /api/health, GET /api/documents, POST /api/documents with filename, content_base64, consent (true in live mode); POST /api/ask with question, top_k (1–6), doc_ids; DELETE /api/documents/session clears this browser's private documents.
+API: GET /api/health, GET /api/documents, POST /api/documents with filename, content_base64, consent (legacy field, upload is always local); POST /api/ask with question, top_k (1–6), doc_ids and consent (true for live questions); DELETE /api/documents/session clears this browser's private documents.
+
+## BYOK privacy
+
+- Enter an OpenAI API project key for each live question. The masked input clears at submission. The app sends the key through the HTTPS Authorization header, uses it only for that request's OpenAI embedding and generation calls, and resets the request-scoped credential on completion or failure.
+- No visitor key is persisted in browser storage, cookies, session memory, databases, files, source, environment variables, or application logs. The key is never inserted into documents, model prompts, results or traces. Errors are sanitized, responses are no-store, and provider calls use a fixed HTTPS endpoint without redirects.
+- Uploads always use local indexing; no credential is sent on upload. Live questions require explicit consent to send selected document text to OpenAI for embeddings, and retrieved excerpts and the question for answer generation. Live vectors are request-local and are not retained. Uploaded documents remain available in the separate offline index until cleared/expired.
+- API callers send `X-Nexora-Mode: byok` and `Authorization: Bearer <your-key>` with an ask request and `consent:true`. For offline questions, send `X-Nexora-Mode: preview` without the Authorization header. Provider failures do not silently fall back.
+- The server and OpenAI necessarily handle the key transiently; this is not a guarantee of zero memory retention, browser-extension behavior, infrastructure logging or provider retention. Use a dedicated restricted/revocable project key and monitor spend. Never upload confidential material.
 
 ## Safety and limits
 

@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id);
-let docs=[],selected=new Set(),busy=false,uploading=false,live=false;
+let docs=[],selected=new Set(),busy=false,uploading=false;
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n}
 const questions=[["▤","How much annual leave do employees receive?"],["◷","What is the P1 support response target?"],["◈","What is the data retention policy?"],["?","What is Nexora's office parking fee?"]];
 for(const [icon,q] of questions){const b=el("button","sample");b.type="button";b.append(el("span","sample-symbol",icon),el("span","sample-text",q),el("span","sample-arrow","↗"));b.onclick=()=>{$("question").value=q;$("question").focus()};$("samples").append(b)}
@@ -7,7 +7,7 @@ function clearResults(){
  $("conversation").replaceChildren();$("sources").replaceChildren(el("div","empty-small","Ask a question to retrieve passages."));$("source-count").textContent="0";$("results").hidden=true;$("welcome").hidden=false;$("error").hidden=true
 }
 $("clear-history").onclick=()=>{if(!busy)clearResults()};
-$("new-search").onclick=()=>{if(busy||uploading)return;clearResults();$("question").value="";$("question").focus();window.scrollTo({top:0,behavior:"smooth"})};
+$("new-search").onclick=()=>{if(busy||uploading)return;clearResults();resetCredentialMode();$("question").value="";$("question").focus();window.scrollTo({top:0,behavior:"smooth"})};
 function scope(){ $("scope").textContent=selected.size+" of "+docs.length+" documents selected";$("select-all").textContent=docs.length&&selected.size===docs.length?"Deselect all":"Select all"; $("doc-count").textContent=docs.length+" documents · "+docs.filter(d=>d.private).length+" private" }
 $("select-all").onclick=()=>{selected=selected.size===docs.length?new Set():new Set(docs.map(d=>d.id));renderDocs()};
 function showFile(){const f=$("file").files[0];$("file-label").textContent=f?f.name:"Choose or drop a file"}
@@ -16,7 +16,35 @@ for(const ev of ["dragenter","dragover"])$("drop-zone").addEventListener(ev,e=>{
 for(const ev of ["dragleave","drop"])$("drop-zone").addEventListener(ev,e=>{$("drop-zone").classList.remove("dragging")});
 $("drop-zone").addEventListener("drop",e=>{e.preventDefault();if(e.dataTransfer.files.length){const transfer=new DataTransfer();transfer.items.add(e.dataTransfer.files[0]);$("file").files=transfer.files;showFile()}})
 
-async function load(){try{const health=await(await fetch("/api/health")).json();live=health.live_llm;$("mode").textContent=live?"Live AI · "+health.model:"Offline preview · API key needed";$("mode").classList.toggle("live",!!live);await loadDocs()}catch{$("mode").textContent="Offline"}}
+// The key stays in the masked field only until submission. No web storage,
+// cookies, session IDs, logs, URL parameters, analytics or persistence.
+function clearCredential(){ $("visitor-key").value="";$("key-consent").checked=false }
+function showExecutionMode(){
+ const own=$("execution-mode").value==="byok";
+ $("key-panel").hidden=!own;
+ $("execution-description").textContent=own?"One live request using your own project.":"No key needed. Try the offline demo.";
+ $("mode").textContent=own?"BYOK · one-request key":"Offline demo · no key needed";
+ $("mode").classList.toggle("live",own);
+ if(!own)clearCredential();
+}
+$("execution-mode").onchange=showExecutionMode;
+$("clear-key").onclick=()=>{clearCredential();$("visitor-key").focus()};
+window.addEventListener("pagehide",clearCredential);
+function runCredentials(){
+ const headers={"Content-Type":"application/json","X-Nexora-Mode":$("execution-mode").value};
+ if($("execution-mode").value==="byok"){
+  if(!$("key-consent").checked)throw Error("Confirm the processing and billing notice before running live AI.");
+  const key=$("visitor-key").value.trim();
+  if(!/^sk-[A-Za-z0-9_-]{18,500}$/i.test(key))throw Error("Enter an OpenAI API project key in the masked field.");
+  headers.Authorization="Bearer "+key;
+  // Clear the secret and consent BEFORE starting the network request.
+  clearCredential();
+ }
+ return headers;
+}
+function resetCredentialMode(){clearCredential();$("execution-mode").value="preview";showExecutionMode()}
+function lockCredentialMode(locked){$("execution-mode").disabled=locked;$("visitor-key").disabled=locked;$("key-consent").disabled=locked;$("clear-key").disabled=locked}
+async function load(){try{const r=await fetch("/api/health",{cache:"no-store"});if(!r.ok)throw Error();const health=await r.json();if(!health.byok_available)throw Error();showExecutionMode();await loadDocs()}catch{$("mode").textContent="Connection unavailable"}}
 async function loadDocs(){
  const r=await fetch("/api/documents");if(!r.ok)throw Error("Cannot load documents.");
  const previous=new Set(docs.map(d=>d.id));docs=await r.json();const current=new Set(docs.map(d=>d.id));
@@ -36,7 +64,7 @@ $("upload-btn").onclick=async()=>{
  uploading=true;$("upload-btn").disabled=true;$("clear-btn").disabled=true;$("upload-status").classList.remove("error");$("upload-status").textContent="Parsing and indexing…";
  try{const r=await fetch("/api/documents",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({filename:f.name,content_base64:await base64(f),consent:true})});
  const d=await r.json();if(!r.ok)throw Error(typeof d.detail==="string"?d.detail:"Upload failed.");
- await loadDocs();selected.add(d.id);renderDocs();$("upload-status").textContent="Indexed "+d.chunks+" private chunks. Ask a question about your file.";$("file").value="";showFile()
+ await loadDocs();selected.add(d.id);renderDocs();$("upload-status").textContent="Indexed "+d.chunks+" private chunks locally. Ask in either execution mode.";$("file").value="";showFile()
  }catch(e){$("upload-status").classList.add("error");$("upload-status").textContent=e.message}finally{uploading=false;$("upload-btn").disabled=false;$("clear-btn").disabled=false}
 };
 $("clear-btn").onclick=async()=>{
@@ -48,11 +76,12 @@ $("clear-btn").onclick=async()=>{
 $("ask-form").onsubmit=async e=>{
  e.preventDefault();if(busy||uploading)return;const q=$("question").value.trim();if(!q)return;$("error").hidden=true;
  if(selected.size===0){$("error").hidden=false;$("error").textContent="Select at least one document.";return}
- busy=true;$("ask-btn").disabled=true;$("clear-btn").disabled=true;$("upload-btn").disabled=true;$("ask-btn").textContent="Retrieving & answering…";
- try{const r=await fetch("/api/ask",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({question:q,doc_ids:[...selected],top_k:Number($("top-k").value)})});const d=await r.json();
+ let headers;try{headers=runCredentials()}catch(e){$("error").textContent=e.message;$("error").hidden=false;return}
+ const own=headers["X-Nexora-Mode"]==="byok";lockCredentialMode(true);busy=true;$("ask-btn").disabled=true;$("clear-btn").disabled=true;$("upload-btn").disabled=true;$("ask-btn").textContent="Retrieving & answering…";
+ try{const r=await fetch("/api/ask",{method:"POST",headers,cache:"no-store",body:JSON.stringify({question:q,doc_ids:[...selected],top_k:Number($("top-k").value),consent:own})});delete headers.Authorization;const d=await r.json();
  if(!r.ok)throw Error(typeof d.detail==="string"?d.detail:"Search failed.");render(d);$("question").value=""
  }catch(e){$("error").textContent=e.message;$("error").hidden=false;if(e.message.includes("expired"))await loadDocs().catch(()=>{})}
- finally{busy=false;$("ask-btn").disabled=false;$("clear-btn").disabled=false;$("upload-btn").disabled=false;$("ask-btn").textContent="Ask Knowledge Desk →"}
+ finally{delete headers.Authorization;lockCredentialMode(false);busy=false;$("ask-btn").disabled=false;$("clear-btn").disabled=false;$("upload-btn").disabled=false;$("ask-btn").textContent="Ask Knowledge Desk →"}
 };
 function render(d){
  $("welcome").hidden=true;$("results").hidden=false;
@@ -64,7 +93,7 @@ function render(d){
   else answer.append(document.createTextNode(token));
  }
  turn.append(el("div","question",d.question),answer);const foot=el("div","turn-footer");
- foot.append(el("span","answer-status"+(d.status==="answered"?"":" unanswered"),d.status.replaceAll("_"," ")),el("span","", " · "+d.sources.length+" passages · "+(d.answer_mode==="openai"?"Live AI":"Offline preview")+" · "+(d.usage?.calls||0)+" model calls · "+(d.usage?.input_tokens||0)+" input / "+(d.usage?.output_tokens||0)+" output tokens · "+(d.elapsed_ms/1000).toFixed(2)+"s"));
+ foot.append(el("span","answer-status"+(d.status==="answered"?"":" unanswered"),d.status.replaceAll("_"," ")),el("span","", " · "+d.sources.length+" passages · "+(d.answer_mode==="openai"?(d.credential_mode==="byok"?"Live AI · BYOK":"Live AI"):"Offline preview")+" · "+(d.usage?.calls||0)+" model calls · "+(d.usage?.input_tokens||0)+" input / "+(d.usage?.output_tokens||0)+" output tokens · "+(d.elapsed_ms/1000).toFixed(2)+"s"));
  turn.append(foot);$("conversation").append(turn);while($("conversation").children.length>10)$("conversation").firstElementChild.remove();showSources(d.sources)
 }
 function showSources(sources){
