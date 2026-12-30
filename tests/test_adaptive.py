@@ -13,7 +13,7 @@ from app.main import app
 from app.guard import Guard
 from app.rag import RagEngine,Chunk
 from app.retrieval import choose_strategy, cover, byte_size
-from test_live_contract import fake
+from test_live_contract import fake,review_fixture
 
 KEY="sk-test-"+"V"*24
 RESUME="# Fictional resume\nFictional applicant with backend development background.\n\n# Example Systems\nSoftware developer from January 2020 to December 2022. Built Python services and APIs.\n\n# Example Intelligence\nAI engineer from January 2023 to December 2025. Designed retrieval and agent workflows."
@@ -35,7 +35,7 @@ def terminal(records):
 class AdaptiveTests(unittest.TestCase):
     def setUp(self):
         self.guard=patch("app.main.guard",Guard(per_minute=100,global_minute=200));self.guard.start();self.addCleanup(self.guard.stop)
-    def test_resume_overview_gets_all_selected_document_text_in_one_model_call(self):
+    def test_resume_overview_gets_all_selected_document_text_without_embedding_calls(self):
         calls=[]
         def provider(req):
             self.assertEqual(req.get_header("Authorization"),"Bearer "+KEY)
@@ -43,6 +43,10 @@ class AdaptiveTests(unittest.TestCase):
             payload=json.loads(req.data)
             self.assertEqual(endpoint,"chat/completions")
             context=json.loads(payload["messages"][-1]["content"])
+            if payload["response_format"]["json_schema"]["name"]=="citation_review":
+                self.assertNotIn("unselected confidential marker",json.dumps(context))
+                self.assertEqual(len(context["sources"]),2)
+                return io.BytesIO(json.dumps(review_fixture(payload)).encode())
             self.assertEqual(context["retrieval_strategy"],"overview")
             self.assertTrue(context["document_coverage"]["complete_coverage"])
             text=" ".join(s["text"] for s in context["sources"])
@@ -62,7 +66,7 @@ class AdaptiveTests(unittest.TestCase):
             d=r[-1]["data"];end=terminal(r)
             self.assertEqual(d["status"],"answered");self.assertEqual(d["retrieval_strategy"],"overview")
             self.assertEqual(d["document_coverage"]["included_chunks"],doc["chunks"])
-            self.assertEqual(d["usage"]["calls"],1)
+            self.assertEqual(d["usage"]["calls"],2)
             self.assertEqual(end["document_index"]["status"],"skipped")
             self.assertEqual(end["query_embedding"]["status"],"skipped")
             self.assertIn("six years",d["answer"])
@@ -71,7 +75,7 @@ class AdaptiveTests(unittest.TestCase):
             blocked=events(other,{"question":QUESTION,"doc_ids":[doc["id"]],"consent":True})
             self.assertEqual(blocked[-1]["type"],"error")
             self.assertEqual(terminal(blocked)["scope"]["status"],"blocked")
-            self.assertEqual(calls,["chat/completions"])
+            self.assertEqual(calls,["chat/completions","chat/completions"])
     def test_small_private_document_targeted_question_uses_context_in_auto(self):
         self.assertEqual(choose_strategy("Who was the employer?","auto",
             [Chunk("a-1","a","resume","Experience",1,"Example Systems",[])],True,True).mode,"overview")

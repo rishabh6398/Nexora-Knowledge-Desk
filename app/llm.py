@@ -148,8 +148,8 @@ def completion(messages: list[dict], **kwargs) -> dict:
     except (KeyError, IndexError, TypeError) as exc:
         raise ProviderError("The provider returned an unexpected response.") from exc
 
-def structured(messages: list[dict], name: str, schema: dict) -> dict:
-    m = completion(messages, response_format={"type": "json_schema", "json_schema": {
+def structured(messages: list[dict], name: str, schema: dict, *, max_completion_tokens: int=800) -> dict:
+    m = completion(messages, max_completion_tokens=max_completion_tokens, response_format={"type": "json_schema", "json_schema": {
         "name": name, "strict": True, "schema": schema
     }})
     try:

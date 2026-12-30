@@ -131,7 +131,7 @@ def health():
     return {"status":"ok","vector_store":STORE,"embedding_model":offline.embedder.model,
         "answer_mode":"local","dataset":"synthetic","uploads_enabled":True,"live_llm":False,
         "model":None,"private_uploads":True,"byok_available":True,"hosted_available":llm.mode()=="openai",
-        "provider_calls_remaining":None,"pipeline_streaming":True,"pipeline_version":2,"adaptive_retrieval":True}
+        "provider_calls_remaining":None,"pipeline_streaming":True,"pipeline_version":3,"adaptive_retrieval":True}
 
 @app.get("/api/documents")
 def documents(request:Request):
@@ -205,7 +205,7 @@ def execute_ask(body,credentials,private,on_event=None):
                     event["detail"]="Reused the local index; documents were not re-embedded for this query."
             out=selected.ask(body.question.strip(),body.top_k,body.doc_ids,view=view,trace=trace,strategy=plan.mode,scope_chunks=scope_chunks if plan.mode=="overview" else None)
             with trace.step("response","Package the answer, sources and execution measurements.") as event:
-                event["metadata"].update(answer_status=out["status"],passages=len(out["sources"]),provider_calls=usage["calls"])
+                event["metadata"].update(answer_status=out["status"],passages=len(out["sources"]),cited_passages=sum(bool(s.get("cited")) for s in out["sources"]),provider_calls=usage["calls"])
         except (HTTPException,TraceCancelled):raise
         except Exception as exc:raise provider_failure(exc)
     return {**out,"credential_mode":credentials.source,"usage":usage,"elapsed_ms":round((time.monotonic()-t)*1000),"trace":trace.result()}

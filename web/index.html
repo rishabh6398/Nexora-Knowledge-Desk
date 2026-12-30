@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#17392f"><title>Nexora — Knowledge Desk</title>
-<link rel="stylesheet" href="/assets/style.css?v=7">
+<link rel="stylesheet" href="/assets/style.css?v=8">
 </head>
 <body>
 <header class="topbar">
@@ -36,7 +36,7 @@
       <textarea id="question" rows="3" maxlength="2000" required placeholder="What is the initial response target for critical support incidents?"></textarea>
       <section class="byok-control" aria-label="AI execution mode">
         <div class="byok-row"><div><label for="execution-mode" class="byok-label">Execution mode</label><p id="execution-description">No key needed. Try the offline demo.</p></div><select id="execution-mode" aria-describedby="execution-description"><option value="preview">Offline demo · free</option><option value="byok">Use my OpenAI API key</option></select></div>
-        <div id="key-panel" hidden><label class="byok-label" for="visitor-key">OpenAI API project key</label><div class="key-input-row"><input id="visitor-key" type="password" autocomplete="off" spellcheck="false" autocapitalize="none" maxlength="503" placeholder="sk-…" aria-describedby="key-notice"><button id="clear-key" class="key-clear" type="button">Clear</button></div><p id="key-notice">The app receives the key over HTTPS, uses it for this request and does not save it. The field clears when you submit. Use a restricted disposable project key. <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">Manage keys</a>.</p><label class="key-consent"><input id="key-consent" type="checkbox"><span>I understand this run is billed to my project. My question and selected document text will be sent to OpenAI for answer generation and, when needed, embeddings.</span></label></div>
+        <div id="key-panel" hidden><label class="byok-label" for="visitor-key">OpenAI API project key</label><div class="key-input-row"><input id="visitor-key" type="password" autocomplete="off" spellcheck="false" autocapitalize="none" maxlength="503" placeholder="sk-…" aria-describedby="key-notice"><button id="clear-key" class="key-clear" type="button">Clear</button></div><p id="key-notice">The app receives the key over HTTPS, uses it for this request and does not save it. The field clears when you submit. Use a restricted disposable project key. <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">Manage keys</a>.</p><label class="key-consent"><input id="key-consent" type="checkbox"><span>I understand this run is billed to my project. My question and selected document text will be sent to OpenAI for answer generation, evidence review (an additional model call when an answer is generated), and, when needed, embeddings.</span></label></div>
       </section>
       <div class="strategy-control"><label for="retrieval-strategy">Search strategy</label><select id="retrieval-strategy" aria-describedby="strategy-description"><option value="auto">Auto (recommended)</option><option value="focused">Focused vector search</option><option value="overview">Document overview</option></select><p id="strategy-description">Auto uses the selected document text for summaries and small private files in live mode.</p></div>
       <div class="search-controls"><div class="search-options"><span class="scope" id="scope" aria-live="polite">Loading scope…</span><a class="library-link" href="#library">Manage documents ↓</a><label class="select-label" for="top-k">Top K <select id="top-k"><option value="2">2</option><option value="4" selected>4</option><option value="6">6</option></select></label></div><button class="primary search-button" id="ask-btn" type="submit">Run RAG search <span aria-hidden="true">→</span></button></div>
@@ -46,14 +46,14 @@
     <section id="results" class="results" hidden aria-label="Search results">
       <div class="section-heading"><h2>Research results</h2><button class="text-button" id="clear-history" type="button">Clear results</button></div>
       <div id="conversation" aria-live="polite"></div>
-      <section class="evidence" aria-label="Retrieved passages"><div class="evidence-header"><div><h3>Source passages</h3><p>Retrieved evidence for the selected run.</p></div><span id="source-count" class="source-count">0</span></div><div id="sources"><div class="empty-small">Ask a question to retrieve passages.</div></div><p class="note">Vector similarity is a retrieval score, not a confidence measure. Document-context passages are selected by coverage, not scored.</p></section>
+      <section class="evidence" aria-label="Retrieved passages"><div class="evidence-header"><div><h3>Source passages</h3><p>Cited evidence for the selected run.</p></div><span id="source-count" class="source-count">0</span></div><div class="source-tabs" id="source-tabs" hidden><button type="button" id="cited-tab" aria-pressed="true">Cited</button><button type="button" id="all-sources-tab" aria-pressed="false">All retrieved</button></div><div id="sources"><div class="empty-small">Ask a question to retrieve passages.</div></div><p class="note">Vector similarity is a retrieval score, not a confidence measure. Document-context passages are selected by coverage, not scored.</p></section>
     </section>
     <footer><span>Built by Hrishabh Dubey</span><span>FastAPI · Vector retrieval · RAG</span></footer>
   </section>
   <aside class="inspector" id="inspector" aria-label="RAG execution inspector">
     <div class="inspector-header"><div><span class="eyebrow">PIPELINE OBSERVABILITY</span><h2>Execution inspector</h2><p>Real backend events and timings.</p></div><span class="signal" aria-hidden="true">⌁</span></div>
     <div class="tab-list" role="group" aria-label="Pipeline type"><button type="button" id="query-tab" aria-pressed="true">Query run</button><button type="button" id="ingest-tab" aria-pressed="false">Document index</button></div>
-    <div class="run-summary"><div class="run-state"><span id="trace-state" class="trace-state">Awaiting query</span><span id="trace-events">0 events</span></div><div class="trace-metrics"><div><small>Stages</small><strong id="trace-stages">0 / 10</strong></div><div><small>Elapsed</small><strong id="trace-time">—</strong></div><div><small>API calls</small><strong id="trace-calls">—</strong></div></div></div>
+    <div class="run-summary"><div class="run-state"><span id="trace-state" class="trace-state">Awaiting query</span><span id="trace-events">0 events</span></div><div class="trace-metrics"><div><small>Stages</small><strong id="trace-stages">0 / 11</strong></div><div><small>Elapsed</small><strong id="trace-time">—</strong></div><div><small>API calls</small><strong id="trace-calls">—</strong></div></div></div>
     <div id="pipeline" class="pipeline" aria-label="Execution stages"></div>
     <section class="stage-detail" id="stage-detail" aria-label="Selected stage details">
       <div class="detail-heading"><span class="eyebrow">STAGE DETAIL</span><span id="detail-status" class="stage-status">Ready</span></div>
@@ -64,6 +64,6 @@
     <p class="inspector-note">Timings are measured on the server. No hidden model reasoning, simulated steps, or API keys appear in this trace.</p>
   </aside>
 </main>
-<script src="/assets/app.js?v=7"></script>
+<script src="/assets/app.js?v=8"></script>
 </body>
 </html>

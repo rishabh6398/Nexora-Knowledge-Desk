@@ -1,5 +1,5 @@
 """Structured grounded answers with server-owned, validated citation rendering."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import re
 from . import llm
 
@@ -24,6 +24,7 @@ class Validation:
     answer: str
     metadata: dict
     valid: bool
+    claims: list[dict] = field(default_factory=list)
 
 def validate(parsed,available,*,normalize_inline=True):
     """Check structure and reference membership; do not claim factual entailment."""
@@ -46,7 +47,7 @@ def validate(parsed,available,*,normalize_inline=True):
     checks={"answered_status":status=="answered","valid_claim_blocks":shape_ok,
             "answer_text":shape_ok,"references_present":shape_ok,"all_references_in_context":shape_ok,
             "inline_references_consistent":shape_ok,"no_obvious_credential":shape_ok}
-    rendered=[];declared=set();normalized=0
+    rendered=[];cleaned=[];declared=set();normalized=0
     if shape_ok:
         for block in claims:
             raw=block.get("text")
@@ -75,9 +76,10 @@ def validate(parsed,available,*,normalize_inline=True):
                 if not text:checks["answer_text"]=False
             # All markers come from the validated structured reference list,
             # not from the model's prose or from retrieval order by itself.
+            cleaned.append({"text":text,"citations":list(dict.fromkeys(refs))})
             rendered.append(text+" "+" ".join(f"[{ref}]" for ref in dict.fromkeys(refs)))
     meta.update(checks=checks,declared_citations=sorted(declared),normalized_inline_markers=normalized)
     if all(checks.values()):
         meta.update(referenced_citations=sorted(declared),validated_blocks=len(rendered))
-        return Validation("answered","\n\n".join(rendered),meta,True)
+        return Validation("answered","\n\n".join(rendered),meta,True,cleaned)
     return Validation("needs_review","Model citation validation failed. Review retrieved excerpts.",meta,False)

@@ -9,10 +9,18 @@ from fastapi.testclient import TestClient
 from app.rag import RagEngine,hashed_embedding,read_upload
 from app.main import app
 
+def review_fixture(payload):
+    context=json.loads(payload["messages"][-1]["content"])
+    sources={s["citation"]:s["text"] for s in context["sources"]}
+    reviews=[{"claim_id":c["claim_id"],"decision":"keep","reason":"supported","text":c["text"],
+        "evidence":[{"citation":i,"quote":" ".join(sources[i].split()[:12])[:240]} for i in c["citations"]]} for c in context["claims"]]
+    return {"choices":[{"finish_reason":"stop","message":{"content":json.dumps({"reviews":reviews})}}]}
+
 def fake(endpoint,payload):
     if endpoint=="embeddings":
         # Deterministic fixture vectors stand in for ONLY the provider response.
         return {"data":[{"index":i,"embedding":hashed_embedding(t,payload["dimensions"])} for i,t in enumerate(payload["input"])]}
+    if payload["response_format"]["json_schema"]["name"]=="citation_review":return review_fixture(payload)
     assert payload["max_completion_tokens"]==800
     assert payload["response_format"]["json_schema"]["name"]=="grounded_answer"
     context=json.loads(payload["messages"][-1]["content"])
@@ -27,7 +35,7 @@ class LiveContracts(unittest.TestCase):
             res=engine.ask("What is the annual equipment reimbursement?")
         self.assertEqual(res["status"],"answered")
         self.assertEqual(res["answer"],"Model-generated test response [1]")
-        self.assertEqual(provider.call_count,3)
+        self.assertEqual(provider.call_count,4)
     def test_private_upload_isolation_and_clear(self):
         a=TestClient(app);b=TestClient(app)
         data=base64.b64encode(b"# Project\\nThe fictional performance target is 984 widgets per quarter.".replace(b"\\n",b"\n")).decode()

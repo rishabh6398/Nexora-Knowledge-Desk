@@ -37,7 +37,9 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(result["status"],"answered")
         self.assertEqual(result["usage"]["calls"],0)
         self.assertEqual([e["elapsed_ms"] for e in events[:-1]],[*sorted(e["elapsed_ms"] for e in events[:-1])])
-        for stage in end.values():
+        self.assertEqual(end["review"]["status"],"skipped")
+        for name,stage in end.items():
+            if name=="review":continue
             self.assertEqual(stage["status"],"done")
             self.assertGreaterEqual(stage["duration_ms"],0)
         self.assertEqual(end["query_embedding"]["metadata"]["dimensions"],512)
@@ -52,7 +54,7 @@ class PipelineTests(unittest.TestCase):
             events=read_stream(c,{"question":"What is Nexora's office parking fee?"},preview())
         end=self.end_stages(events)
         self.assertEqual(end["filter"]["status"],"blocked")
-        for stage in ("context","answer","citations"):self.assertEqual(end[stage]["status"],"skipped")
+        for stage in ("context","answer","review","citations"):self.assertEqual(end[stage]["status"],"skipped")
         self.assertEqual(events[-1]["data"]["status"],"insufficient_evidence")
         provider.assert_not_called()
     def test_private_ingestion_trace_and_duplicate(self):
@@ -94,13 +96,14 @@ class PipelineTests(unittest.TestCase):
                 self.assertEqual(end["document_index"]["metadata"]["dimensions"],1536)
                 self.assertEqual(end["query_embedding"]["metadata"]["provider_usage"]["calls"],1)
                 self.assertEqual(end["answer"]["metadata"]["provider_usage"]["calls"],1)
+                self.assertEqual(end["review"]["metadata"]["provider_usage"]["calls"],1)
                 self.assertNotIn(A,json.dumps(events));self.assertNotIn(B,json.dumps(events))
                 self.assertEqual(result["usage"]["calls"],sum(e["metadata"].get("provider_usage",{}).get("calls",0) for e in end.values()))
         with patch.dict(os.environ,{"MAX_PROVIDER_CALLS_24H":"500"}),patch("app.llm.open_provider",side_effect=transport):
             with ThreadPoolExecutor(2) as pool:
                 r=[pool.submit(run,key) for key in (A,B)]
                 for f in r:f.result(timeout=30)
-        self.assertEqual(seen,{A:3,B:3});self.assertFalse(llm.effective_key())
+        self.assertEqual(seen,{A:4,B:4});self.assertFalse(llm.effective_key())
     def test_guardrail_does_not_echo_key_or_call_provider(self):
         with TestClient(app) as c,patch("app.llm.open_provider") as provider:
             events=read_stream(c,{"question":"Explain "+A,"consent":True},auth(A))

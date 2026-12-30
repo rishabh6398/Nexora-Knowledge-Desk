@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from time import perf_counter_ns
 from . import llm
 
-QUERY_STAGES=("guardrails","scope","document_index","query_embedding","retrieval","filter","context","answer","citations","response")
+QUERY_STAGES=("guardrails","scope","document_index","query_embedding","retrieval","filter","context","answer","review","citations","response")
 INGEST_STAGES=("parse","chunk","embedding","index")
 
 class TraceCancelled(Exception):pass

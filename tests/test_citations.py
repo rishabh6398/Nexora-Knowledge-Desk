@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 from app.citation import validate,answer_schema
 from app.rag import RagEngine
-from test_live_contract import fake
+from test_live_contract import fake,review_fixture
 
 def answered(*blocks):
     return {"status":"answered","claims":[{"text":text,"citations":ids} for text,ids in blocks]}
@@ -56,6 +56,7 @@ class CitationTests(unittest.TestCase):
         # no inline markers. Exercise actual generation contract and retrieval.
         def provider(endpoint,payload):
             if endpoint=="embeddings":return fake(endpoint,payload)
+            if payload["response_format"]["json_schema"]["name"]=="citation_review":return review_fixture(payload)
             context=json.loads(payload["messages"][-1]["content"])
             self.assertEqual([s["citation"] for s in context["sources"]],[1,2])
             schema=payload["response_format"]["json_schema"]["schema"]
@@ -70,6 +71,6 @@ class CitationTests(unittest.TestCase):
             res=engine.ask("What is the annual equipment reimbursement?")
         self.assertEqual(res["status"],"answered")
         self.assertEqual(res["answer"],"The annual equipment reimbursement is INR 7500. [1] [2]")
-        self.assertEqual(call.call_count,4) # no corrective generation request
+        self.assertEqual(call.call_count,5) # generation plus one review
 
 if __name__=="__main__":unittest.main()

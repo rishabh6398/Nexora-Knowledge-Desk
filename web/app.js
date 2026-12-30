@@ -11,6 +11,7 @@ const stages={
   ["filter","Evidence filter","Relevance or context budget","Focused search applies relevance heuristics and top-K; live low-score candidates may be reviewed by the grounded model. Document coverage applies a bounded text budget."],
   ["context","Context assembly","Build cited evidence","Number the selected passages, assemble the question and supporting evidence for the answer."],
   ["answer","Answer generation","LLM or extractive preview","Live mode requests structured answer generation; offline mode quotes the best evidence without an LLM."],
+  ["review","Evidence review","Prune irrelevant claims and citations","A separate live model call reviews claim relevance and support. The server checks quoted evidence against the cited passages. Offline mode skips this stage."],
   ["citations","Citation validation","Validate numbered references","Validate cited answer blocks against available evidence and render citation markers on the server. This is structural validation, not factual entailment."],
   ["response","Final response","Return answer and sources","Package the actual result, citations, provider usage and execution trace."]
  ],
@@ -110,7 +111,9 @@ function renderDetail(stage,event){
 }
 const questions=[["▤","How much annual leave do employees receive?"],["◷","What is the P1 support response target?"],["◈","What is the data retention policy?"],["?","What is Nexora's office parking fee?"]];
 for(const [icon,q] of questions){const b=el("button","sample");b.type="button";b.append(el("span","sample-symbol",icon),el("span","sample-text",q),el("span","sample-arrow","↗"));b.onclick=()=>{$("question").value=q;$("question").focus()};$("samples").append(b)}
+let currentSources=[];
 function clearResults(){
+ currentSources=[];$("source-tabs").hidden=true;
  $("conversation").replaceChildren();$("sources").replaceChildren(el("div","empty-small","Ask a question to retrieve passages."));$("source-count").textContent="0";$("results").hidden=true;$("welcome").hidden=false;$("error").hidden=true;
  states.query=newTrace();chooseTrace("query")
 }
@@ -130,7 +133,7 @@ $("drop-zone").addEventListener("drop",e=>{e.preventDefault();if(!busy&&!uploadi
 function clearCredential(){ $("visitor-key").value="";$("key-consent").checked=false }
 function showExecutionMode(){
  const own=$("execution-mode").value==="byok";
- $("key-panel").hidden=!own;$("execution-description").textContent=own?"One live request using your own project.":"No key needed. Uses local vectors and extractive answers.";
+ $("key-panel").hidden=!own;$("execution-description").textContent=own?"Live generation and evidence review using your own project.":"No key needed. Uses local vectors and extractive answers.";
  $("mode").textContent=own?"BYOK · one-request key":"Offline demo · no key needed";$("mode").classList.toggle("live",own);
  $("scope-mode").textContent=own?"Semantic retrieval on live run":"Local retrieval";if(!own)clearCredential();
 }
@@ -217,21 +220,35 @@ function render(d){
  $("welcome").hidden=true;$("results").hidden=false;
  const turn=el("article","turn"),answer=el("div","answer");
  for(const token of d.answer.split(/(\[\d+\])/g)){
-  const n=token.match(/^\[(\d+)\]$/),source=n&&d.sources.find(s=>s.citation===Number(n[1]));
+  const n=token.match(/^\[(\d+)\]$/),source=n&&d.sources.find(s=>s.citation===Number(n[1])&&s.cited);
   if(source){const b=el("button","citation-link",token);b.type="button";b.onclick=()=>{showSources(d.sources);const target=document.getElementById("source-"+source.citation);target?.focus({preventScroll:true});target?.scrollIntoView({behavior:"smooth",block:"center"})};answer.append(b)}
   else answer.append(document.createTextNode(token));
  }
  turn.append(el("div","question",d.question),answer);const foot=el("div","turn-footer"),metrics=el("div","turn-metrics");
- metrics.append(el("span","answer-status"+(d.status==="answered"?"":" unanswered"),d.status.replaceAll("_"," ")),el("span","",d.sources.length+" passages · "+(d.retrieval_strategy==="overview"?"Document context":"Focused search")+" · "+(d.answer_mode==="openai"?(d.credential_mode==="byok"?"Live AI · BYOK":"Live AI"):"Offline preview")+" · "+(d.usage?.calls||0)+" calls · "+timeText(d.elapsed_ms)));
+ metrics.append(el("span","answer-status"+(d.status==="answered"?"":" unanswered"),d.status.replaceAll("_"," ")),el("span","",d.sources.filter(s=>s.cited).length+" cited / "+d.sources.length+" retrieved · "+(d.retrieval_strategy==="overview"?"Document context":"Focused search")+" · "+(d.answer_mode==="openai"?(d.credential_mode==="byok"?"Live AI · BYOK":"Live AI"):"Offline preview")+" · "+(d.usage?.calls||0)+" calls · "+timeText(d.elapsed_ms)));
+ if(d.citation_review==="partial")metrics.append(el("span","context-coverage-note partial","Some claims withheld by evidence review"));
  if(d.document_coverage){const coverage=d.document_coverage;metrics.append(el("span","context-coverage-note"+(coverage.complete_coverage?"":" partial"),coverage.included_chunks+" / "+coverage.total_chunks+" chunks covered"+(coverage.complete_coverage?"":" · partial context")))}
  const inspect=el("button","text-button","Inspect run ↗");inspect.type="button";inspect.onclick=()=>{if(busy||uploading)return;states.query=newTrace();applyTrace("query",d.trace,"complete",d.usage);chooseTrace("query");showSources(d.sources);if(innerWidth<=1000)$("inspector").scrollIntoView({behavior:"smooth",block:"start"})};
  foot.append(metrics,inspect);turn.append(foot);$("conversation").prepend(turn);while($("conversation").children.length>5)$("conversation").lastElementChild.remove();showSources(d.sources)
 }
-function showSources(sources){
- $("sources").replaceChildren();$("source-count").textContent=sources.length;if(!sources.length)$("sources").append(el("div","empty-small","No supporting passages returned."));
- for(const s of sources){const item=el("article","source"),head=el("div","source-head"),title=el("div");item.id="source-"+s.citation;item.tabIndex=-1;
- title.append(el("b","",s.title),el("small","",s.section+(s.page?" · page "+s.page:"")));head.append(el("span","citation-number",s.citation),title);
- item.append(head,el("p","",s.text));
+$("cited-tab").onclick=()=>showSources(currentSources,"cited");
+$("all-sources-tab").onclick=()=>showSources(currentSources,"all");
+function showSources(sources,mode="cited"){
+ currentSources=sources;
+ const cited=sources.filter(s=>s.cited),visible=mode==="cited"?cited:sources;
+ $("source-tabs").hidden=!sources.length;
+ $("cited-tab").textContent="Cited ("+cited.length+")";
+ $("all-sources-tab").textContent="All retrieved ("+sources.length+")";
+ $("cited-tab").setAttribute("aria-pressed",String(mode==="cited"));
+ $("all-sources-tab").setAttribute("aria-pressed",String(mode==="all"));
+ $("sources").replaceChildren();$("source-count").textContent=cited.length;
+ if(!visible.length)$("sources").append(el("div","empty-small",sources.length?"No citations were published. Inspect all retrieved passages.":"No supporting passages returned."));
+ for(const s of visible){const item=el("article","source"),head=el("div","source-head"),title=el("div");item.id="source-"+s.citation;item.tabIndex=-1;
+ title.append(el("b","",s.title),el("small","",s.section+(s.page?" · page "+s.page:"")));head.append(el("span",s.cited?"citation-number":"candidate-number",s.cited?s.citation:"#"+s.citation),title);
+ if(!s.cited)head.append(el("span","source-unused","Not cited"));
+ item.append(head);
+ if(s.supporting_quotes?.length){const evidence=el("div","supporting-evidence");evidence.append(el("small","","Supporting excerpt · matched to source"));for(const quote of s.supporting_quotes)evidence.append(el("blockquote","",quote));item.append(evidence)}
+ const passage=el("details","full-passage");passage.append(el("summary","",s.supporting_quotes?.length?"View full passage":"View passage"),el("p","",s.text));passage.open=!s.supporting_quotes?.length;item.append(passage);
  const score=el("div","score");
  if(typeof s.score==="number"){score.append(el("span","","Cosine similarity"),el("span","",s.score.toFixed(4)));const bar=el("div","bar"),fill=el("i");fill.style.width=Math.max(0,Math.min(100,s.score*100))+"%";bar.append(fill);item.append(score,bar)}
  else{score.append(el("span","","Document context · no similarity score"));item.append(score)}
