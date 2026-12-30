@@ -2,6 +2,29 @@
 
 A FastAPI document assistant with user-isolated temporary uploads and an optional real OpenAI model pipeline. The public sample knowledge base contains five original fictional business documents.
 
+Live demo: https://nexora-knowledge-desk.onrender.com
+
+## Interactive RAG execution inspector
+
+The browser connects to `POST /api/ask/stream` and renders real NDJSON events emitted immediately before and after each measured stage:
+
+1. Input guardrails (length, obvious credential patterns and unexpected controls).
+2. Document scope and ownership checks.
+3. Open/rebuild the selected document embedding index. The local preview reuses existing vectors; live BYOK re-embeds only the selected chunks with OpenAI into request-local memory.
+4. Query embedding, including the actual model, vector dimension and norm.
+5. Cosine-vector retrieval, including the ranked candidates and their similarity scores.
+6. Evidence filtering (score threshold, offline lexical overlap and top-K), with a decision for each candidate.
+7. Context assembly, passage IDs and the actual character count.
+8. Structured answer generation in live mode or extractive response in preview.
+9. Citation validation, showing actual reference checks and any insufficient-evidence branch.
+10. Final response and aggregate usage.
+
+Each stage exposes measured duration, elapsed time, status and structured metadata. Provider call timing and token usage are counted from actual provider responses, not estimated. The event log distinguishes completed, blocked, skipped and failed stages; unrun stages are not reported as completed. The inspector exposes no model chain-of-thought, raw prompts or credentials. The source cards link numbered citations to actual excerpts. Users can re-open one of the last five query traces in the current page.
+
+The separate **Document index** tab shows the actual parse, chunking, local embedding and private vector upsert measurements returned at the end of an upload. Duplicate documents reuse existing vectors and visibly skip embedding and index writes. Sample data was indexed at service startup; no pretend ingestion trace is generated for it.
+
+These are observable stages in a small sequential RAG pipeline, not a fabricated LangGraph workflow or a production distributed tracing system.
+
 ## Live AI mode
 
 - OpenAI text-embedding-3-small semantic embeddings for selected sample/private document chunks and queries; live indexing is batched and rebuilt in request-local memory. Uploads initially use only local hashed vectors, so they require no key. Cosine retrieval is performed in memory on free Render.
@@ -21,17 +44,20 @@ python -m pip install -r requirements.txt
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Open http://localhost:8000. Choose **Live AI · Bring your own key** in the browser, enter your own OpenAI API project key and confirm the disclosure for each question. No key is required for the default offline preview or uploads. For optional self-hosted API-only configuration, set OPENAI_API_KEY and NEXORA_MODE=auto in .env and explicitly request hosted mode. OPENAI_MODEL and OPENAI_EMBEDDING_MODEL are configurable; use a chat model that supports structured outputs and an embedding model that supports a 1536-dimensional vector. The service does not silently fall back if its configured model provider fails. For local persistence of the seed corpus, set VECTOR_STORE=pgvector and DATABASE_URL and install the full requirements. Private uploads always remain in memory.
+Open http://localhost:8000. Choose **Use my OpenAI API key** in the browser, enter your own OpenAI API project key and confirm the disclosure for each question. No key is required for the default offline preview or uploads. For optional self-hosted API-only configuration, set OPENAI_API_KEY and NEXORA_MODE=auto in .env and explicitly request hosted mode. OPENAI_MODEL and OPENAI_EMBEDDING_MODEL are configurable; use a chat model that supports structured outputs and an embedding model that supports a 1536-dimensional vector. The service does not silently fall back if its configured model provider fails. For local persistence of the seed corpus, set VECTOR_STORE=pgvector and DATABASE_URL and install the full requirements. Private uploads always remain in memory.
 
 Render: Free Python web service, build `pip install -r requirements-demo.txt`, start `uvicorn app.main:app --host 0.0.0.0 --port $PORT`, health check /api/health. The existing requirements-demo.txt has all dependencies needed for OpenAI HTTP calls and document parsing. No OPENAI_API_KEY environment variable is needed for public BYOK. API billing is separate from hosting.
 
 ## Try it
 
-1. Ask "What is the P1 support response target?" and open the answer citation.
-2. Create a non-confidential TXT file containing a fictional rule and upload it. Select that document only and ask a question about the rule. Try another browser session: the uploaded document must not appear there.
-3. Clear your private uploads. Ask an unanswerable question against the samples to see insufficient evidence behavior.
+1. Ask "What is the P1 support response target?" in offline mode. Inspect Vector retrieval, Evidence filter, Citation validation and the source citation.
+2. Create a non-confidential TXT file containing a fictional rule and upload it. Inspect all four measured Document index stages. Select that document only and ask a question about the rule. Try another browser session: the uploaded document must not appear there.
+3. Clear your private uploads. Ask 'What is Nexora’s office parking fee?' to see the evidence filter block the generation and citation stages.
+4. Optionally select BYOK and use a restricted disposable API project key; compare the 1536-dimensional semantic embeddings and actual provider usage to the no-key lexical mode.
 
-API: GET /api/health, GET /api/documents, POST /api/documents with filename, content_base64, consent (legacy field, upload is always local); POST /api/ask with question, top_k (1–6), doc_ids and consent (true for live questions); DELETE /api/documents/session clears this browser's private documents.
+API: GET /api/health, GET /api/documents, POST /api/documents with filename, content_base64, consent (legacy field, upload is always local); POST /api/ask and POST /api/ask/stream with question, top_k (1–6), doc_ids and consent (true for live questions); DELETE /api/documents/session clears this browser's private documents.
+
+The JSON ask endpoint returns the result and a complete trace. The streaming endpoint emits `type:stage` records with stage, status, detail, elapsed_ms, duration_ms and metadata, then a `type:result` record with the same final data. `type:heartbeat` keeps long requests active; `type:error` carries a sanitized status and message after streaming has begun. Initial validation errors use normal HTTP error codes. Upload responses include a measured ingestion trace.
 
 ## BYOK privacy
 
@@ -53,4 +79,4 @@ Eight requests/minute per observed peer, 25/minute process-wide, two concurrent 
 python -m unittest discover -s tests -v
 ```
 
-Unit tests exercise ingestion, citations, DOCX/PDF parsing, unknown queries, scope, and session isolation. Mocked-provider tests exercise actual semantic-embedding and generation request contracts without spending API credits. Live API verification requires a real key. No production accuracy or financial performance is claimed.
+Unit tests exercise ingestion, citations, DOCX/PDF parsing, unknown queries, scope, session isolation, streamed stage order, candidate decisions, measured timings, duplicate uploads, skipped stages, guardrail rejection and invalid citation suppression. Concurrent stream tests verify individual request credentials at the mocked provider transport boundary. Mocked-provider tests exercise actual semantic-embedding and generation request contracts without spending API credits. Live API verification requires a real key. No production accuracy or financial performance is claimed.

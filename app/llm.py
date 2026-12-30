@@ -41,7 +41,7 @@ def effective_key() -> str:
 def contains_credential(text: str) -> bool:
     """Basic secret-pattern detection; not a comprehensive DLP scanner."""
     key=_request_key.get()
-    return bool((key and key in text) or re.search(r"\bsk-[A-Za-z0-9_-]{18,}\b",text))
+    return bool((key and key in text) or re.search(r"\bsk-[A-Za-z0-9_-]{18,}\b",text,re.IGNORECASE))
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -84,6 +84,9 @@ def track():
         yield data
     finally:
         _usage.reset(token)
+
+def usage_snapshot() -> dict:
+    return dict(_usage.get() or {})
 
 def request(endpoint: str, payload: dict) -> dict:
     if endpoint not in {"chat/completions", "embeddings"}:
