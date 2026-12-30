@@ -17,7 +17,7 @@ def fake(endpoint,payload):
     assert payload["response_format"]["json_schema"]["name"]=="grounded_answer"
     context=json.loads(payload["messages"][-1]["content"])
     assert context["sources"] and context["sources"][0]["citation"]==1
-    return {"choices":[{"finish_reason":"stop","message":{"content":json.dumps({"answer":"Model-generated test response [1]","citations":[1]})}}]}
+    return {"choices":[{"finish_reason":"stop","message":{"content":json.dumps({"status":"answered","claims":[{"text":"Model-generated test response","citations":[1]}]})}}]}
 
 class LiveContracts(unittest.TestCase):
     def test_model_embeddings_and_generated_citations(self):

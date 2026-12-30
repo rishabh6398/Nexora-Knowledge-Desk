@@ -110,7 +110,7 @@ class PipelineTests(unittest.TestCase):
     def test_invalid_citations_visible_and_answer_suppressed(self):
         def invalid(endpoint,payload):
             if endpoint=="embeddings":return fake(endpoint,payload)
-            return {"choices":[{"finish_reason":"stop","message":{"content":json.dumps({"answer":"Unsupported claim [99]","citations":[99]})}}]}
+            return {"choices":[{"finish_reason":"stop","message":{"content":json.dumps({"status":"answered","claims":[{"text":"Unsupported claim","citations":[99]}]})}}]}
         with TestClient(app) as c,patch("app.llm.request",side_effect=invalid):
             events=read_stream(c,{"question":"What is the P1 support response target?","consent":True},auth(A))
         result=events[-1]["data"]

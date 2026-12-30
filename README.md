@@ -15,8 +15,8 @@ The browser connects to `POST /api/ask/stream` and renders real NDJSON events em
 5. Cosine-vector retrieval, including the ranked candidates and their similarity scores.
 6. Evidence filtering (score threshold, offline lexical overlap and top-K), with a decision for each candidate.
 7. Context assembly, passage IDs and the actual character count.
-8. Structured answer generation in live mode or extractive response in preview.
-9. Citation validation, showing actual reference checks and any insufficient-evidence branch.
+8. Structured cited answer blocks in live mode or extractive response in preview.
+9. Citation validation: every answer block must reference an available passage, then the server renders numbered markers. A valid evidence abstention returns no claims and passes validation without requiring citations.
 10. Final response and aggregate usage.
 
 Each stage exposes measured duration, elapsed time, status and structured metadata. Provider call timing and token usage are counted from actual provider responses, not estimated. The event log distinguishes completed, blocked, skipped and failed stages; unrun stages are not reported as completed. The inspector exposes no model chain-of-thought, raw prompts or credentials. The source cards link numbered citations to actual excerpts. Users can re-open one of the last five query traces in the current page.
@@ -28,7 +28,7 @@ These are observable stages in a small sequential RAG pipeline, not a fabricated
 ## Live AI mode
 
 - OpenAI text-embedding-3-small semantic embeddings for selected sample/private document chunks and queries; live indexing is batched and rebuilt in request-local memory. Uploads initially use only local hashed vectors, so they require no key. Cosine retrieval is performed in memory on free Render.
-- OpenAI gpt-4o-mini generated answers in a structured response constrained to retrieved sources, with citations validated against actual source IDs. Invalid or absent references fail visibly. A citation match is not proof of factual entailment.
+- OpenAI gpt-4o-mini generates structured answer blocks, each with its explicitly declared citation numbers constrained by a schema enum of the retrieved sources. The server validates all block references and renders clickable numbered markers; no duplicate inline citation text is required from the model. Invalid, contradictory or absent references on answered claims fail visibly. A valid insufficient-evidence response contains no claims. A citation match is not proof of factual entailment.
 - Upload PDF, DOCX, Markdown or plain UTF-8 text, see extracted chunks, select documents, ask new questions, inspect clickable source excerpts and per-query token/latency metrics. Uploaded text is scoped by an unguessable HttpOnly session cookie and never added to the shared seed index.
 - By default, no-key mode is explicitly labeled offline preview. It supports the same upload isolation using lexical hashed vectors and extractive answers, not learned semantic embeddings or generative AI.
 - The original PostgreSQL/pgvector storage adapter remains available for the shared seed index in a local configuration. Public Render always uses in-memory storage and does not provision a paid database.
@@ -79,4 +79,4 @@ Eight requests/minute per observed peer, 25/minute process-wide, two concurrent 
 python -m unittest discover -s tests -v
 ```
 
-Unit tests exercise ingestion, citations, DOCX/PDF parsing, unknown queries, scope, session isolation, streamed stage order, candidate decisions, measured timings, duplicate uploads, skipped stages, guardrail rejection and invalid citation suppression. Concurrent stream tests verify individual request credentials at the mocked provider transport boundary. Mocked-provider tests exercise actual semantic-embedding and generation request contracts without spending API credits. Live API verification requires a real key. No production accuracy or financial performance is claimed.
+Unit tests exercise ingestion, citations, DOCX/PDF parsing, unknown queries, scope, session isolation, streamed stage order, candidate decisions, measured timings, duplicate uploads, skipped stages, guardrail rejection and invalid citation suppression. Concurrent stream tests verify individual request credentials at the mocked provider transport boundary. Citation regressions cover missing inline markers, multiple references, conflicting references, multiple claim blocks, explicit abstention and unsafe output. Mocked-provider tests exercise actual semantic-embedding and generation request contracts without spending API credits. Live API verification requires a real key. No production accuracy or financial performance is claimed.

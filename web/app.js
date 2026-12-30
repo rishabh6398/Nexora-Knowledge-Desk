@@ -11,7 +11,7 @@ const stages={
   ["filter","Evidence filter","Threshold and top-K","Apply the similarity threshold, offline lexical overlap rule and requested passage limit."],
   ["context","Context assembly","Build cited evidence","Number the selected passages, assemble the question and supporting evidence for the answer."],
   ["answer","Answer generation","LLM or extractive preview","Live mode requests structured answer generation; offline mode quotes the best evidence without an LLM."],
-  ["citations","Citation validation","Validate numbered references","Check returned references against available evidence. This is structural validation, not factual entailment."],
+  ["citations","Citation validation","Validate numbered references","Validate cited answer blocks against available evidence and render citation markers on the server. This is structural validation, not factual entailment."],
   ["response","Final response","Return answer and sources","Package the actual result, citations, provider usage and execution trace."]
  ],
  ingestion:[

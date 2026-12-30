@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#17392f"><title>Nexora — Knowledge Desk</title>
-<link rel="stylesheet" href="/assets/style.css?v=5">
+<link rel="stylesheet" href="/assets/style.css?v=6">
 </head>
 <body>
 <header class="topbar">
@@ -45,7 +45,7 @@
     <section id="results" class="results" hidden aria-label="Search results">
       <div class="section-heading"><h2>Research results</h2><button class="text-button" id="clear-history" type="button">Clear results</button></div>
       <div id="conversation" aria-live="polite"></div>
-      <section class="evidence" aria-label="Retrieved passages"><div class="evidence-header"><div><h3>Source passages</h3><p>Evidence used for the selected answer.</p></div><span id="source-count" class="source-count">0</span></div><div id="sources"><div class="empty-small">Ask a question to retrieve passages.</div></div><p class="note">Cosine similarity is a retrieval score, not a confidence or accuracy measure.</p></section>
+      <section class="evidence" aria-label="Retrieved passages"><div class="evidence-header"><div><h3>Source passages</h3><p>Retrieved evidence for the selected run.</p></div><span id="source-count" class="source-count">0</span></div><div id="sources"><div class="empty-small">Ask a question to retrieve passages.</div></div><p class="note">Cosine similarity is a retrieval score, not a confidence or accuracy measure.</p></section>
     </section>
     <footer><span>Built by Hrishabh Dubey</span><span>FastAPI · Vector retrieval · RAG</span></footer>
   </section>
@@ -63,6 +63,6 @@
     <p class="inspector-note">Timings are measured on the server. No hidden model reasoning, simulated steps, or API keys appear in this trace.</p>
   </aside>
 </main>
-<script src="/assets/app.js?v=5"></script>
+<script src="/assets/app.js?v=6"></script>
 </body>
 </html>
