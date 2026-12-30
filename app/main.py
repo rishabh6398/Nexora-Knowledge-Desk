@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 from dataclasses import dataclass
+from typing import Literal
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, FileResponse, StreamingResponse
@@ -18,6 +19,7 @@ from .guard import Guard, BodyLimit
 from . import llm
 from .byok import resolve, SecurityHeaders
 from .trace import Trace, TraceCancelled
+from .retrieval import choose_strategy
 
 try:
     from dotenv import load_dotenv
@@ -114,6 +116,7 @@ class AskBody(BaseModel):
     top_k: int=Field(default=4,ge=1,le=6)
     doc_ids: list[str]|None=Field(default=None,max_length=12)
     consent:bool=False
+    strategy: Literal["auto","focused","overview"]="auto"
 
 class UploadBody(BaseModel):
     filename: str=Field(min_length=1,max_length=240)
@@ -128,7 +131,7 @@ def health():
     return {"status":"ok","vector_store":STORE,"embedding_model":offline.embedder.model,
         "answer_mode":"local","dataset":"synthetic","uploads_enabled":True,"live_llm":False,
         "model":None,"private_uploads":True,"byok_available":True,"hosted_available":llm.mode()=="openai",
-        "provider_calls_remaining":None,"pipeline_streaming":True,"pipeline_version":1}
+        "provider_calls_remaining":None,"pipeline_streaming":True,"pipeline_version":2,"adaptive_retrieval":True}
 
 @app.get("/api/documents")
 def documents(request:Request):
@@ -170,9 +173,24 @@ def execute_ask(body,credentials,private,on_event=None):
                 valid=body.doc_ids is None or set(body.doc_ids)<={d["id"] for d in records}
                 event["metadata"].update(ownership_valid=valid,documents=len(selected_records),chunks=sum(d["chunks"] for d in selected_records),
                     selected_documents=[{"id":d["id"],"title":d["title"],"chunks":d["chunks"]} for d in selected_records],requested_top_k=body.top_k)
-                if not valid:event["status"]="blocked";event["detail"]="A selected document is not available in this session."
+                if not valid:
+                    event["status"]="blocked";event["detail"]="A selected document is not available in this session."
+                else:
+                    scope_chunks=available.snapshot(body.doc_ids)
+                    private_ids={d["id"] for d in private.store.documents()} if private else set()
+                    private_only=bool(selected_records) and all(d["id"] in private_ids for d in selected_records)
+                    plan=choose_strategy(body.question,body.strategy,scope_chunks,private_only,credentials.mode=="openai")
+                    event["metadata"].update(requested_strategy=body.strategy,retrieval_strategy=plan.mode,route_reason=plan.reason,
+                        selected_private_documents=sum(d["id"] in private_ids for d in selected_records))
             if not valid:raise HTTPException(400,"Some selected documents have expired or are not in your session. Refresh the document list.")
-            if credentials.mode=="openai":
+            if plan.mode=="overview":
+                # Only the ownership-checked snapshot can enter the context. No
+                # embedding request is necessary for direct document coverage.
+                selected=RagEngine("openai" if credentials.mode=="openai" else "local",credentials.mode)
+                view=available
+                trace.skip("document_index","Selected document context route; no new vector index is needed.",
+                    {"retrieval_strategy":plan.mode,"available_chunks":len(scope_chunks),"provider_calls":0})
+            elif credentials.mode=="openai":
                 with trace.step("document_index","Embed selected passages into a request-local semantic index.") as event:
                     selected=live_view(private,body.doc_ids)
                     view=selected.store
@@ -185,7 +203,7 @@ def execute_ask(body,credentials,private,on_event=None):
                     event["metadata"].update(model=selected.embedder.model,dimensions=selected.embedder.dims,
                         available_chunks=sum(d["chunks"] for d in selected_records),storage=view.name,method="Reuse pre-indexed local vectors")
                     event["detail"]="Reused the local index; documents were not re-embedded for this query."
-            out=selected.ask(body.question.strip(),body.top_k,body.doc_ids,view=view,trace=trace)
+            out=selected.ask(body.question.strip(),body.top_k,body.doc_ids,view=view,trace=trace,strategy=plan.mode,scope_chunks=scope_chunks if plan.mode=="overview" else None)
             with trace.step("response","Package the answer, sources and execution measurements.") as event:
                 event["metadata"].update(answer_status=out["status"],passages=len(out["sources"]),provider_calls=usage["calls"])
         except (HTTPException,TraceCancelled):raise

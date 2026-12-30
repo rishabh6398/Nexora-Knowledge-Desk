@@ -5,10 +5,10 @@ const stages={
  query:[
   ["guardrails","Input guardrails","Validate question and credentials","Check length, unexpected control characters and obvious credential tokens before any provider request."],
   ["scope","Document scope","Resolve selected corpus","Verify the selected document IDs belong to the current workspace. Only those documents may be searched."],
-  ["document_index","Document embeddings","Load / rebuild vector index","Offline mode reuses locally indexed vectors; live mode embeds the selected chunks into a fresh request-local semantic index."],
+  ["document_index","Document index","Choose index or direct text","Focused live mode embeds selected chunks; document context mode bypasses embeddings and reads selected passages directly."],
   ["query_embedding","Query embedding","Encode the question","Generate a normalized vector in the same embedding space as the document index."],
-  ["retrieval","Vector retrieval","Rank by cosine similarity","Search the vector index and show the actual ranked candidate passages and similarity scores."],
-  ["filter","Evidence filter","Threshold and top-K","Apply the similarity threshold, offline lexical overlap rule and requested passage limit."],
+  ["retrieval","Evidence retrieval","Vectors or document coverage","Focused mode ranks vector candidates. Document overview reads the selected text without an artificial similarity cutoff."],
+  ["filter","Evidence filter","Relevance or context budget","Focused search applies relevance heuristics and top-K; live low-score candidates may be reviewed by the grounded model. Document coverage applies a bounded text budget."],
   ["context","Context assembly","Build cited evidence","Number the selected passages, assemble the question and supporting evidence for the answer."],
   ["answer","Answer generation","LLM or extractive preview","Live mode requests structured answer generation; offline mode quotes the best evidence without an LLM."],
   ["citations","Citation validation","Validate numbered references","Validate cited answer blocks against available evidence and render citation markers on the server. This is structural validation, not factual entailment."],
@@ -90,13 +90,13 @@ function renderDetail(stage,event){
   const block=el("section","metadata-block");block.append(el("h4","",pretty(name)));
   if(name==="checks"){
    const list=el("div","checks-list");for(const [key,pass] of Object.entries(val)){const row=el("div","check-row");row.append(el("span","check-result"+(pass?"":" fail"),pass?"✓":"!"),el("span","",pretty(key)));list.append(row)}block.append(list)
-  }else if(name==="candidates"||name==="selected_documents"||name==="passages"){
+  }else if(name==="candidates"||name==="selected_documents"||name==="passages"||name==="document_coverage"){
    const list=el("div","candidate-list");
    if(!val.length)list.append(el("p","muted","No records."));
    for(const item of val){const card=el("div","candidate"),head=el("div","candidate-top");head.append(el("b","",(item.rank?"#"+item.rank+" · ":"")+(item.title||item.section||item.id||"Passage")));
     if(typeof item.similarity==="number")head.append(el("span","candidate-score",item.similarity.toFixed(4)));
     card.append(head);
-    const pieces=[item.title&&item.section?item.section:null,item.page?"page "+item.page:null,typeof item.chunks==="number"?item.chunks+" chunks":null,typeof item.words==="number"?item.words+" words":null,typeof item.term_overlap==="number"?item.term_overlap+" matching terms":null,item.id].filter(Boolean);
+    const pieces=[item.title&&item.section?item.section:null,item.page?"page "+item.page:null,typeof item.chunks==="number"?item.chunks+" chunks":null,typeof item.words==="number"?item.words+" words":null,typeof item.characters==="number"?item.characters+" chars":null,typeof item.included_chunks==="number"?item.included_chunks+" / "+item.total_chunks+" chunks covered":null,typeof item.term_overlap==="number"?item.term_overlap+" matching terms":null,item.id].filter(Boolean);
     if(pieces.length)card.append(el("small","",pieces.join(" · ")));
     if(item.decision)card.append(el("span","decision"+(item.decision==="Selected"?" selected":""),item.decision));
     if(typeof item.similarity==="number"){const bar=el("div","bar"),fill=el("i");fill.style.width=Math.max(0,Math.min(100,item.similarity*100))+"%";bar.append(fill);card.append(bar)}
@@ -147,16 +147,24 @@ function runCredentials(){
  }
  return headers
 }
-function resetCredentialMode(){clearCredential();$("execution-mode").value="preview";showExecutionMode()}
-function lockControls(locked){
- for(const id of ["execution-mode","visitor-key","key-consent","clear-key","ask-btn","upload-btn","clear-btn","select-all","file","consent","top-k","new-search","clear-history"])$(id).disabled=locked;
- for(const input of $("documents").querySelectorAll("input"))input.disabled=locked
+function showStrategy(){
+ const value=$("retrieval-strategy").value;
+ $("strategy-description").textContent=value==="overview"?"Read the selected documents directly, within a bounded context budget. Top K is not used for live overview.":value==="focused"?"Rank passages by similarity and select the top K.":"Auto uses direct document context for overview questions or small private files in live mode; otherwise it ranks vectors.";
+ $("top-k").disabled=busy||uploading||value==="overview";
 }
-async function load(){try{const r=await fetch("/api/health",{cache:"no-store"});if(!r.ok)throw Error();const health=await r.json();if(!health.byok_available||!health.pipeline_streaming)throw Error();showExecutionMode();await loadDocs()}catch{$("mode").textContent="Connection unavailable"}}
+$("retrieval-strategy").onchange=showStrategy;
+function resetCredentialMode(){clearCredential();$("execution-mode").value="preview";$("retrieval-strategy").value="auto";showExecutionMode();showStrategy()}
+function lockControls(locked){
+ for(const id of ["execution-mode","visitor-key","key-consent","clear-key","ask-btn","upload-btn","clear-btn","select-all","file","consent","top-k","retrieval-strategy","new-search","clear-history"])$(id).disabled=locked;
+ for(const input of $("documents").querySelectorAll("input"))input.disabled=locked; if(!locked)showStrategy()
+}
+async function load(){try{const r=await fetch("/api/health",{cache:"no-store"});if(!r.ok)throw Error();const health=await r.json();if(!health.byok_available||!health.pipeline_streaming||!health.adaptive_retrieval)throw Error();showExecutionMode();showStrategy();await loadDocs()}catch{$("mode").textContent="Connection unavailable"}}
 async function loadDocs(){
  const r=await fetch("/api/documents",{cache:"no-store"});if(!r.ok)throw Error("Cannot load documents.");
  const previous=new Set(docs.map(d=>d.id));docs=await r.json();const current=new Set(docs.map(d=>d.id));
- selected=new Set([...selected].filter(id=>current.has(id)));for(const d of docs)if(!previous.has(d.id))selected.add(d.id);renderDocs()
+ selected=new Set([...selected].filter(id=>current.has(id)));
+ if(!previous.size){const personal=docs.filter(d=>d.private);selected=new Set((personal.length?personal:docs).map(d=>d.id))}
+ renderDocs()
 }
 function renderDocs(){
  $("documents").replaceChildren();scope();
@@ -173,13 +181,13 @@ $("upload-btn").onclick=async()=>{
  try{
   const r=await fetch("/api/documents",{method:"POST",headers:{"Content-Type":"application/json"},cache:"no-store",body:JSON.stringify({filename:f.name,content_base64:await base64(f),consent:true})});
   const d=await r.json();if(!r.ok){if(d.trace)applyTrace("ingestion",d.trace,"error");throw Error(typeof d.detail==="string"?d.detail:"Upload failed.")}
-  applyTrace("ingestion",d.trace,"complete",d.usage);await loadDocs();selected.add(d.id);renderDocs();$("upload-status").textContent="Indexed "+d.chunks+" private chunks. Select a stage in Document index to inspect."; $("file").value="";showFile();$("consent").checked=false
+  applyTrace("ingestion",d.trace,"complete",d.usage);await loadDocs();selected=new Set([d.id]);$("retrieval-strategy").value="auto";showStrategy();renderDocs();$("upload-status").textContent="Indexed "+d.chunks+" private chunks. This document is now the only selected source. You can add other documents manually."; $("file").value="";showFile();$("consent").checked=false
  }catch(e){finishError("ingestion");$("upload-status").classList.add("error");$("upload-status").textContent=e.message}
  finally{uploading=false;lockControls(false)}
 };
 $("clear-btn").onclick=async()=>{
  if(uploading||busy)return;
- try{const r=await fetch("/api/documents/session",{method:"DELETE",cache:"no-store"});if(!r.ok)throw Error("Could not clear uploads.");await loadDocs();
+ try{const r=await fetch("/api/documents/session",{method:"DELETE",cache:"no-store"});if(!r.ok)throw Error("Could not clear uploads.");await loadDocs();selected=new Set(docs.filter(d=>!d.private).map(d=>d.id));renderDocs();
  states.ingestion=newTrace();clearResults();$("upload-status").classList.remove("error");$("upload-status").textContent="Your private documents have been cleared."
  }catch(e){$("upload-status").textContent=e.message}
 };
@@ -189,7 +197,7 @@ $("ask-form").onsubmit=async e=>{
  let headers;try{headers=runCredentials()}catch(e){$("error").textContent=e.message;$("error").hidden=false;return}
  const own=headers["X-Nexora-Mode"]==="byok";busy=true;lockControls(true);beginTrace("query");$("ask-btn").textContent="Running RAG pipeline…";
  try{
-  const r=await fetch("/api/ask/stream",{method:"POST",headers,cache:"no-store",body:JSON.stringify({question:q,doc_ids:[...selected],top_k:Number($("top-k").value),consent:own})});
+  const r=await fetch("/api/ask/stream",{method:"POST",headers,cache:"no-store",body:JSON.stringify({question:q,doc_ids:[...selected],top_k:Number($("top-k").value),strategy:$("retrieval-strategy").value,consent:own})});
   delete headers.Authorization;
   if(!r.ok){const d=await r.json();throw Error(typeof d.detail==="string"?d.detail:"Search failed.")}
   let buffer="",gotResult=false;const reader=r.body.getReader(),decoder=new TextDecoder();
@@ -214,7 +222,8 @@ function render(d){
   else answer.append(document.createTextNode(token));
  }
  turn.append(el("div","question",d.question),answer);const foot=el("div","turn-footer"),metrics=el("div","turn-metrics");
- metrics.append(el("span","answer-status"+(d.status==="answered"?"":" unanswered"),d.status.replaceAll("_"," ")),el("span","",d.sources.length+" passages · "+(d.answer_mode==="openai"?(d.credential_mode==="byok"?"Live AI · BYOK":"Live AI"):"Offline preview")+" · "+(d.usage?.calls||0)+" calls · "+timeText(d.elapsed_ms)));
+ metrics.append(el("span","answer-status"+(d.status==="answered"?"":" unanswered"),d.status.replaceAll("_"," ")),el("span","",d.sources.length+" passages · "+(d.retrieval_strategy==="overview"?"Document context":"Focused search")+" · "+(d.answer_mode==="openai"?(d.credential_mode==="byok"?"Live AI · BYOK":"Live AI"):"Offline preview")+" · "+(d.usage?.calls||0)+" calls · "+timeText(d.elapsed_ms)));
+ if(d.document_coverage){const coverage=d.document_coverage;metrics.append(el("span","context-coverage-note"+(coverage.complete_coverage?"":" partial"),coverage.included_chunks+" / "+coverage.total_chunks+" chunks covered"+(coverage.complete_coverage?"":" · partial context")))}
  const inspect=el("button","text-button","Inspect run ↗");inspect.type="button";inspect.onclick=()=>{if(busy||uploading)return;states.query=newTrace();applyTrace("query",d.trace,"complete",d.usage);chooseTrace("query");showSources(d.sources);if(innerWidth<=1000)$("inspector").scrollIntoView({behavior:"smooth",block:"start"})};
  foot.append(metrics,inspect);turn.append(foot);$("conversation").prepend(turn);while($("conversation").children.length>5)$("conversation").lastElementChild.remove();showSources(d.sources)
 }
@@ -222,6 +231,10 @@ function showSources(sources){
  $("sources").replaceChildren();$("source-count").textContent=sources.length;if(!sources.length)$("sources").append(el("div","empty-small","No supporting passages returned."));
  for(const s of sources){const item=el("article","source"),head=el("div","source-head"),title=el("div");item.id="source-"+s.citation;item.tabIndex=-1;
  title.append(el("b","",s.title),el("small","",s.section+(s.page?" · page "+s.page:"")));head.append(el("span","citation-number",s.citation),title);
- const score=el("div","score");score.append(el("span","","Cosine similarity"),el("span","",s.score.toFixed(4)));const bar=el("div","bar"),fill=el("i");fill.style.width=Math.max(0,Math.min(100,s.score*100))+"%";bar.append(fill);item.append(head,el("p","",s.text),score,bar);$("sources").append(item)}
+ item.append(head,el("p","",s.text));
+ const score=el("div","score");
+ if(typeof s.score==="number"){score.append(el("span","","Cosine similarity"),el("span","",s.score.toFixed(4)));const bar=el("div","bar"),fill=el("i");fill.style.width=Math.max(0,Math.min(100,s.score*100))+"%";bar.append(fill);item.append(score,bar)}
+ else{score.append(el("span","","Document context · no similarity score"));item.append(score)}
+ $("sources").append(item)}
 }
 renderTrace();load();

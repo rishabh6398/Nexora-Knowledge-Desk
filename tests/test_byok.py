@@ -40,7 +40,7 @@ class BYOKTests(unittest.TestCase):
             aid=upload(a,"equipment-a.txt","The annual equipment reimbursement is INR 7500.")
             bid=upload(b,"equipment-b.txt","The annual equipment reimbursement is INR 8000, another workspace secret marker.")
             self.assertFalse(seen)
-            body={"question":QUESTION,"doc_ids":[aid],"consent":True}
+            body={"question":QUESTION,"doc_ids":[aid],"consent":True,"strategy":"focused"}
             self.assertEqual(b.post("/api/ask",json=body,headers=auth(B)).status_code,400)
             self.assertEqual(a.post("/api/ask",json={**body,"consent":False},headers=auth(A)).status_code,400)
             self.assertFalse(seen)
